@@ -1,0 +1,214 @@
+---
+title: "Build, Test, and Develop cAdvisor from Source on Linux"
+description: "Complete guide to building cAdvisor from source, running unit and integration tests, and enabling optional features like perf monitoring and NVM support."
+---
+
+cAdvisor is written in Go and builds exclusively on Linux, relying on Linux-only kernel APIs for container metrics collection. This page walks you through setting up your development environment, compiling the binary, running the test suites, and enabling optional hardware monitoring features via build tags.
+
+## Prerequisites
+
+Before building cAdvisor, ensure the following tools are installed:
+
+<CardGroup cols={2}>
+  <Card title="Go 1.24+" icon="code">
+    Required Go version as declared in `go.mod`. Download the latest release from [golang.org/dl](https://golang.org/dl/) — package-manager versions are often outdated.
+  </Card>
+  <Card title="Docker" icon="docker">
+    Required for building container images and running integration tests inside Docker.
+  </Card>
+  <Card title="make" icon="terminal">
+    Used for all build, test, lint, and release targets defined in the `Makefile`.
+  </Card>
+  <Card title="Linux OS" icon="linux">
+    cAdvisor only builds on Linux. It uses Linux-specific kernel interfaces that are not available on other platforms.
+  </Card>
+</CardGroup>
+
+## Cloning the repository
+
+Clone the cAdvisor repository and navigate into it:
+
+```bash
+git clone https://github.com/google/cadvisor.git
+cd cadvisor
+```
+
+If you prefer using `go get` to download the source into your `GOPATH`:
+
+```bash
+go get -d github.com/google/cadvisor
+cd $GOPATH/src/github.com/google/cadvisor
+```
+
+## Building from source
+
+<Steps>
+  <Step title="Build static assets">
+    The `build` target automatically compiles the web UI assets before linking the binary. Run the following from the repository root:
+
+    ```bash
+    make build
+    ```
+
+    This invokes `./build/assets.sh` followed by `./build/build.sh`, producing the `cadvisor` binary in the current directory.
+  </Step>
+  <Step title="Run the binary">
+    The binary requires root privileges to access cgroup and procfs data:
+
+    ```bash
+    sudo ./cadvisor
+    ```
+
+    cAdvisor starts an HTTP server on port 8080 by default.
+  </Step>
+</Steps>
+
+### Building inside Docker
+
+If you do not want to install Go locally, you can build cAdvisor inside a Docker container:
+
+```bash
+make docker-build
+```
+
+This runs the build in a `golang:1.25` container with the repository mounted at `/go/src/github.com/google/cadvisor`.
+
+## Optional build tags
+
+cAdvisor supports optional hardware monitoring features that require native C libraries. Enable them by setting the `GO_FLAGS` environment variable with the appropriate build tags.
+
+<Tabs>
+  <Tab title="Perf events (libpfm4)">
+    cAdvisor can collect performance monitoring events by linking against [libpfm4](http://perfmon2.sourceforge.net/).
+
+    **Requirements:**
+    - `libpfm4-dev` must be installed on the build system.
+    - `libpfm4` must be installed on every system running cAdvisor.
+
+    Install the library:
+
+    <CodeGroup>
+
+    ```bash apt (Debian/Ubuntu)
+    apt-get install libpfm4 libpfm4-dev
+    ```
+
+    ```bash yum (RHEL/CentOS)
+    yum install libpfm libpfm-devel
+    ```
+
+    </CodeGroup>
+
+    Build with perf support enabled:
+
+    ```bash
+    GO_FLAGS="-tags=libpfm,netgo" make build
+    ```
+
+    When running the binary, provide a perf events config file:
+
+    ```bash
+    sudo ./cadvisor -perf_events_config=perf/testing/perf-non-hardware.json
+    ```
+
+    An example config is available at `perf/testing/perf-non-hardware.json` in the repository.
+  </Tab>
+  <Tab title="NVM support (libipmctl)">
+    cAdvisor can expose metrics for Intel® Optane™ DC Persistent Memory by linking against [libipmctl](https://github.com/intel/ipmctl).
+
+    **Requirements:**
+    - `libipmctl-devel` must be installed on the build system.
+    - `libipmctl` must be installed on every system running cAdvisor.
+    - Tested against libipmctl version `02.00.00.3820`. Use the most up-to-date released version.
+
+    Refer to the [libipmctl build instructions](https://github.com/intel/ipmctl#build) for installation details.
+
+    Build with NVM support enabled:
+
+    ```bash
+    GO_FLAGS="-tags=libipmctl,netgo" make build
+    ```
+  </Tab>
+</Tabs>
+
+## Running tests
+
+### Unit tests
+
+Run the full unit test suite (integration tests are automatically excluded):
+
+```bash
+make test
+```
+
+This executes `go test -race` across all packages except those under the `integration/` directory. To also run tests with the `libpfm` build tag:
+
+```bash
+make test-with-libpfm
+```
+
+To run unit tests inside a Docker container without a local Go installation:
+
+```bash
+make container-test
+```
+
+### Integration tests
+
+Integration tests require a running cAdvisor process. The recommended approach is to run them inside Docker, which handles building cAdvisor and the test binaries automatically:
+
+```bash
+make docker-test-integration
+```
+
+To run the integration tests for CRI-O container runtime:
+
+```bash
+make docker-test-integration-crio
+```
+
+For non-default test suites that depend on third-party C libraries, source the relevant config file before running:
+
+```bash
+source build/config/libpfm4.sh && make docker-test-integration
+```
+
+Config files for supported libraries are in the `build/config/` directory. They set the necessary environment variables, build flags, and cAdvisor startup parameters automatically.
+
+To run integration tests against an already-running cAdvisor instance:
+
+```bash
+go test github.com/google/cadvisor/integration/tests/... -host=HOST -port=PORT
+```
+
+`HOST` and `PORT` default to `localhost` and `8080` respectively.
+
+<Note>
+  Integration tests run automatically on every pull request via GitHub Actions, executing in Docker containers on Azure virtual machines. See `.github/workflows/test.yml` for the workflow configuration.
+</Note>
+
+## Makefile targets overview
+
+The following table summarises all targets defined in the `Makefile`:
+
+| Target | Description |
+|---|---|
+| `all` | Runs `presubmit`, `build`, and `test` |
+| `build` | Compiles assets then builds the `cadvisor` binary |
+| `docker-build` | Builds the binary inside a Docker container |
+| `test` | Runs unit tests with the race detector (excludes integration) |
+| `test-with-libpfm` | Runs unit tests with `-tags libpfm` and race detector |
+| `container-test` | Runs unit tests inside a Docker container |
+| `test-integration` | Builds cAdvisor and runs integration tests locally |
+| `docker-test-integration` | Runs integration tests inside Docker |
+| `docker-test-integration-crio` | Runs CRI-O integration tests inside Docker |
+| `lint` | Installs and runs `golangci-lint` (version 2.6.2) |
+| `presubmit` | Runs lint, checks `go mod tidy`, and checks file boilerplate |
+| `format` | Formats code with `goimports` |
+| `tidy` | Runs `go mod tidy` for both root and `cmd/` modules |
+| `release` | Builds multi-arch release binaries and container images |
+| `clean` | Removes the binary, test binaries, and `_output/` directory |
+
+<Tip>
+  Run `make all` before submitting a pull request. It executes linting, the build, and the unit test suite in one step.
+</Tip>

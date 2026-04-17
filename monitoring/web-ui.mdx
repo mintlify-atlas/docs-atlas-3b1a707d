@@ -1,0 +1,66 @@
+---
+title: "cAdvisor Web UI: Access, Navigate, and Add Authentication"
+description: "Explore cAdvisor's built-in web UI for live container data, and configure HTTP basic or digest authentication to protect the /containers endpoint."
+---
+
+cAdvisor ships with a built-in web interface accessible at the root of the port it is listening on. The UI provides a real-time view of container resource usage and is available immediately after starting cAdvisor with no additional configuration. It is useful for quick inspection of container activity without needing a separate monitoring stack.
+
+## Accessing the web UI
+
+Open the following URL in a browser, replacing `hostname` and `port` with your cAdvisor host and port (the default port is `8080`):
+
+```
+http://<hostname>:<port>/
+```
+
+The primary resource in the UI is `/containers`, which exports live information about all containers running on the machine — including CPU, memory, network, and filesystem usage.
+
+## Authentication
+
+By default, the web UI is unauthenticated. You can protect it with either HTTP basic authentication or HTTP digest authentication.
+
+<Warning>
+Authentication only protects the `/containers` endpoint. Other cAdvisor endpoints such as `/api/...` and `/metrics` are **not** covered by these authentication settings. Because those endpoints can expose sensitive information, it is not advisable to expose them publicly without additional network-level controls.
+</Warning>
+
+<Tabs>
+  <Tab title="HTTP basic auth">
+    Generate a password file using `htpasswd`, then pass it to cAdvisor with the `--http_auth_file` flag. The auth realm defaults to `localhost` and can be overridden with `--http_auth_realm`.
+
+    ```bash
+    # Generate a password file
+    htpasswd -c test.htpasswd admin
+
+    # Start cAdvisor with basic auth
+    ./cadvisor --http_auth_file test.htpasswd --http_auth_realm localhost
+    ```
+
+    A pre-generated `test.htpasswd` file is included in the cAdvisor repository with credentials `admin:password1` for testing purposes.
+  </Tab>
+  <Tab title="HTTP digest auth">
+    Generate a digest password file using `htdigest`, then pass it to cAdvisor with the `--http_digest_file` flag. The auth realm defaults to `localhost` and can be overridden with `--http_digest_realm`.
+
+    ```bash
+    # Generate a digest password file
+    htdigest -c test.htdigest localhost admin
+
+    # Start cAdvisor with digest auth
+    ./cadvisor --http_digest_file test.htdigest --http_digest_realm localhost
+    ```
+
+    A pre-generated `test.htdigest` file is included in the cAdvisor repository with credentials `admin:password1` for testing purposes.
+  </Tab>
+</Tabs>
+
+<Note>
+You can only use one authentication type at a time. If you provide both `--http_auth_file` and `--http_digest_file`, cAdvisor will enable HTTP basic auth and ignore the digest file.
+</Note>
+
+## Authentication flags reference
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `--http_auth_file` | Path to an htpasswd file for HTTP basic auth | — |
+| `--http_auth_realm` | Auth realm for HTTP basic auth | `localhost` |
+| `--http_digest_file` | Path to an htdigest file for HTTP digest auth | — |
+| `--http_digest_realm` | Auth realm for HTTP digest auth | `localhost` |

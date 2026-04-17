@@ -1,0 +1,195 @@
+---
+title: "Deploy cAdvisor on Kubernetes with Kustomize Overlays"
+description: "Run cAdvisor as a Kubernetes DaemonSet using Kustomize, with guidance on overlays, image updates, perf support, and maintaining custom patches on your own fork."
+---
+
+cAdvisor runs as a DaemonSet on Kubernetes, ensuring that every node in the cluster runs exactly one cAdvisor pod. The project uses [Kustomize](https://github.com/kubernetes-sigs/kustomize) to manage its Kubernetes manifests, making it straightforward to deploy the base configuration or apply custom patches via overlays without modifying the upstream files.
+
+## Prerequisites
+
+- A running Kubernetes cluster with `kubectl` configured
+- Kustomize installed — see the [Kustomize installation guide](https://kubectl.docs.kubernetes.io/installation/kustomize/)
+
+<Info>
+  Kustomize is also bundled with `kubectl` as `kubectl kustomize`. Both `kustomize build ... | kubectl apply` and `kubectl kustomize ... | kubectl apply` workflows are shown below.
+</Info>
+
+## Deploying the base DaemonSet
+
+<Steps>
+  <Step title="Pick a cAdvisor release version">
+    Choose a release from the [cAdvisor releases page](https://github.com/google/cadvisor/releases) and set it as a shell variable:
+
+    ```bash
+    VERSION=v0.42.0
+    ```
+  </Step>
+
+  <Step title="Deploy using a remote Kustomize build">
+    Kustomize supports building directly from a remote Git repository. This fetches the manifests for the chosen version and pipes them straight into `kubectl apply`:
+
+    ```bash
+    kustomize build "https://github.com/google/cadvisor/deploy/kubernetes/base?ref=${VERSION}" | kubectl apply -f -
+    ```
+
+    This creates a `cadvisor` namespace, a `cadvisor` ServiceAccount, and a DaemonSet with the image pinned to the version in the base `kustomization.yaml`.
+  </Step>
+</Steps>
+
+## What the base manifests include
+
+The base configuration in `deploy/kubernetes/base/` consists of four files:
+
+<CardGroup cols={2}>
+  <Card title="namespace.yaml" icon="box">
+    Creates the `cadvisor` namespace where all resources are deployed.
+  </Card>
+  <Card title="serviceaccount.yaml" icon="user">
+    Creates a `cadvisor` ServiceAccount in the `cadvisor` namespace.
+  </Card>
+  <Card title="daemonset.yaml" icon="server">
+    Defines the DaemonSet with volume mounts for the host root filesystem, `/var/run`, `/sys`, `/var/lib/docker`, and `/dev/disk`.
+  </Card>
+  <Card title="kustomization.yaml" icon="settings">
+    Ties the above resources together and sets the common namespace and labels.
+  </Card>
+</CardGroup>
+
+The DaemonSet runs the cAdvisor container with default resource requests of 400Mi memory and 400m CPU, and limits of 2000Mi memory and 800m CPU. The container exposes port 8080.
+
+```yaml
+resources:
+  requests:
+    memory: 400Mi
+    cpu: 400m
+  limits:
+    memory: 2000Mi
+    cpu: 800m
+```
+
+## Updating the image version
+
+To pin the DaemonSet to a specific image version using Kustomize's image transformer, run the following from the repository root:
+
+```bash
+cd deploy/kubernetes/base && kustomize edit set image ghcr.io/google/cadvisor:${VERSION} && cd ../../..
+```
+
+This updates the `kustomization.yaml` in the base directory to include an image override. You can then regenerate and apply the manifests:
+
+```bash
+kubectl kustomize deploy/kubernetes/base | kubectl apply -f -
+```
+
+## Working with overlays
+
+Kustomize overlays let you apply patches on top of the base configuration without editing the original files. The repository ships with two example overlays.
+
+<Tabs>
+  <Tab title="Generate manifests only">
+    To inspect what the manifests look like before applying them, use `kubectl kustomize` to print to stdout:
+
+    ```bash
+    # Base daemonset
+    kubectl kustomize deploy/kubernetes/base
+
+    # Base with example patches
+    kubectl kustomize deploy/kubernetes/overlays/examples
+    ```
+  </Tab>
+
+  <Tab title="Apply to cluster">
+    To apply the manifests directly to your cluster:
+
+    ```bash
+    # Apply the base daemonset
+    kubectl kustomize deploy/kubernetes/base | kubectl apply -f -
+
+    # Apply with example patches
+    kubectl kustomize deploy/kubernetes/overlays/examples | kubectl apply -f -
+    ```
+  </Tab>
+</Tabs>
+
+### Available overlays
+
+| Overlay | Path | Description |
+|---|---|---|
+| examples | `deploy/kubernetes/overlays/examples` | Example patches including Stackdriver sidecar, critical priority class, and custom cAdvisor args. |
+| examples_perf | `deploy/kubernetes/overlays/examples_perf` | Patches and a ConfigMap for deploying cAdvisor with perf event monitoring support. |
+
+## Deploying with perf support
+
+cAdvisor can collect hardware performance counter data via `libpfm4`. The `overlays/examples_perf` directory contains the patches and a ConfigMap needed to enable this on Kubernetes.
+
+<Steps>
+  <Step title="Generate and review the perf manifests">
+    ```bash
+    kubectl kustomize deploy/kubernetes/overlays/examples_perf
+    ```
+
+    This outputs the base DaemonSet plus a `cadvisor-perf.yaml` patch (which configures the perf arguments) and a `configmap.yaml` that contains the perf events configuration.
+  </Step>
+
+  <Step title="Apply the perf-enabled DaemonSet">
+    ```bash
+    kubectl kustomize deploy/kubernetes/overlays/examples_perf | kubectl apply -f -
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  Collecting perf events typically requires privileged access at the kernel level. Ensure your cluster nodes have `kernel.perf_event_paranoid` set appropriately and that your security policy permits the required capabilities.
+</Warning>
+
+## Using your own fork for custom patches
+
+The recommended approach for long-term custom deployments is to maintain your patches in an overlay directory on your own fork of cAdvisor. This keeps your changes separate from upstream files, avoiding merge conflicts when you rebase.
+
+<Steps>
+  <Step title="Fork cAdvisor and create your overlay directory">
+    On your fork, create a new directory for your overlay:
+
+    ```bash
+    mkdir -p deploy/kubernetes/overlays/<my_custom_overlays>
+    ```
+  </Step>
+
+  <Step title="Copy relevant example patches">
+    Copy patches from the example overlays that you want to use as a starting point. Do not modify the originals in `overlays/examples` or `overlays/examples_perf` — keep them as reference.
+
+    ```bash
+    cp deploy/kubernetes/overlays/examples/cadvisor-args.yaml \
+       deploy/kubernetes/overlays/<my_custom_overlays>/
+    ```
+  </Step>
+
+  <Step title="Create your kustomization.yaml">
+    Create a `kustomization.yaml` in your overlay directory that points to the base and lists your patches:
+
+    ```yaml
+    bases:
+    - ../../base
+    patches:
+    - cadvisor-args.yaml
+    ```
+  </Step>
+
+  <Step title="Apply your custom overlay">
+    ```bash
+    kubectl kustomize deploy/kubernetes/overlays/<my_custom_overlays> | kubectl apply -f -
+    ```
+  </Step>
+
+  <Step title="Stay up to date with upstream">
+    To pull in upstream changes to the base manifests without conflicts, rebase your fork on top of the upstream `cadvisor` repository. Because you never modified the original base files, there will be no conflicts.
+
+    ```bash
+    git rebase upstream/master
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  Treat your overlay directory the same way you would any other piece of code — commit it to version control and use standard Git workflows to manage changes over time.
+</Tip>

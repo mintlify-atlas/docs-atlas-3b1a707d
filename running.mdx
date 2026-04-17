@@ -1,0 +1,258 @@
+---
+title: "Running cAdvisor: Docker, Boot2Docker & Standalone"
+description: "Complete instructions for running cAdvisor with Docker, Boot2Docker, or as a standalone binary, including platform-specific flags and volume mount explanations."
+---
+
+cAdvisor can be deployed in three ways: as a Docker container (the most common approach), inside a Boot2Docker VM, or as a standalone static binary directly on the host. Each mode is described below, along with the platform-specific adjustments needed for CentOS, RHEL, Fedora, Debian, and LXC-based setups.
+
+## With Docker
+
+The official cAdvisor image includes everything needed to monitor the host. Run cAdvisor as a background container with the volume mounts that give it access to cgroup and Docker state:
+
+```bash
+VERSION=0.55.1 # use the latest release version from https://github.com/google/cadvisor/releases
+sudo docker run \
+  --volume=/:/rootfs:ro \
+  --volume=/var/run:/var/run:ro \
+  --volume=/sys:/sys:ro \
+  --volume=/var/lib/docker/:/var/lib/docker:ro \
+  --volume=/dev/disk/:/dev/disk:ro \
+  --publish=8080:8080 \
+  --detach=true \
+  --name=cadvisor \
+  --privileged \
+  --device=/dev/kmsg \
+  ghcr.io/google/cadvisor:$VERSION
+```
+
+cAdvisor is now running in the background at `http://localhost:8080/`.
+
+<Note>
+  For versions prior to v0.53.0, use `gcr.io/cadvisor/cadvisor` instead of `ghcr.io/google/cadvisor`.
+</Note>
+
+### Docker flags explained
+
+| Flag | Purpose |
+|---|---|
+| `--volume=/:/rootfs:ro` | Machine-wide filesystem stats. Can be omitted on older Docker versions where bind-mounting `/` is unsupported — cAdvisor degrades gracefully. |
+| `--volume=/var/run:/var/run:ro` | Docker daemon socket (`/var/run/docker.sock`) so cAdvisor can query Docker for container metadata. |
+| `--volume=/sys:/sys:ro` | Kernel cgroup hierarchy and sysfs device data. |
+| `--volume=/var/lib/docker/:/var/lib/docker:ro` | Docker container metadata, image layers, and log paths. |
+| `--volume=/dev/disk/:/dev/disk:ro` | Block device identifiers for disk I/O metric attribution. |
+| `--publish=8080:8080` | Expose the cAdvisor web UI and API on host port 8080. |
+| `--privileged` | Required capabilities to read cgroup data from procfs and access device files. |
+| `--device=/dev/kmsg` | Kernel message log access, used for OOM kill event detection. |
+
+### Additional Docker options
+
+<AccordionGroup>
+  <Accordion title="User namespace remapping">
+    If the Docker daemon is running with user namespace remapping enabled (`--userns-remap`), add `--userns=host` so cAdvisor can connect to the Docker daemon socket:
+
+    ```bash
+    sudo docker run \
+      --userns=host \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+  </Accordion>
+  <Accordion title="Process metrics (--pid=host)">
+    If cAdvisor is configured to scrape `process` metrics via `--enable_metrics` or by removing `process` from `--disable_metrics`, add `--pid=host` and `--privileged` so cAdvisor can access `/proc/<pid>/fd` paths on the host:
+
+    ```bash
+    sudo docker run \
+      --pid=host \
+      --privileged \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+  </Accordion>
+  <Accordion title="Running without --privileged (seccomp)">
+    It is possible to run cAdvisor without `--privileged` by explicitly adding required host devices with `--device` and supplying a custom seccomp profile. To enable perf event support without `--privileged`:
+
+    1. Set the perf event paranoid level:
+
+       ```bash
+       sudo sysctl kernel.perf_event_paranoid=-1
+       ```
+
+    2. Add the `perf_event_open` syscall to the seccomp allow list in the Docker default profile (`default.json`).
+
+    3. Run with `--security-opt`:
+
+       ```bash
+       docker run \
+         --volume=/:/rootfs:ro \
+         --volume=/var/run:/var/run:ro \
+         --volume=/sys:/sys:ro \
+         --volume=/var/lib/docker/:/var/lib/docker:ro \
+         --volume=/dev/disk/:/dev/disk:ro \
+         --volume=/path/to/perf/config:/etc/configs/perf \
+         --publish=8080:8080 \
+         --device=/dev/kmsg \
+         --security-opt seccomp=default.json \
+         --name=cadvisor \
+         ghcr.io/google/cadvisor:$VERSION -perf_events_config=/etc/configs/perf/perf.json
+       ```
+  </Accordion>
+</AccordionGroup>
+
+## With Boot2Docker
+
+After booting up a Boot2Docker instance, run the same Docker command as above. cAdvisor is accessible on port 8080 of the Boot2Docker VM's IP address. Find the host IP from the `DOCKER_HOST` environment variable:
+
+```bash
+echo $DOCKER_HOST
+# tcp://192.168.59.103:2376
+```
+
+cAdvisor's web UI is then accessible at `http://192.168.59.103:8080`.
+
+## Standalone binary
+
+cAdvisor is a statically compiled Go binary with no external runtime dependencies. You can run it directly on the host without Docker:
+
+```bash
+sudo cadvisor
+```
+
+cAdvisor starts in the foreground and listens at `http://localhost:8080/`.
+
+<Note>
+  Some data sources require root privileges. cAdvisor degrades gracefully — it exposes the metrics it can collect with the access level it has been granted.
+</Note>
+
+To run on a non-default port or bind to a specific IP:
+
+```bash
+sudo cadvisor --port=9090 --listen_ip=0.0.0.0
+```
+
+## Platform-specific instructions
+
+<Tabs>
+  <Tab title="CentOS / RHEL / Fedora">
+    These distributions lock down container access more tightly. cAdvisor requires `--privileged=true` to access the Docker daemon socket.
+
+    On some versions, the cgroup hierarchies are mounted at `/cgroup` rather than `/sys/fs/cgroup`. Add the extra volume mount:
+
+    ```bash
+    VERSION=0.55.1
+    sudo docker run \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/cgroup:/cgroup:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged=true \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+
+    **RedHat 7** hosts may see OCI errors with the default command. Use this variant instead:
+
+    ```bash
+    docker run \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:rw \
+      --volume=/sys/fs/cgroup/cpu,cpuacct:/sys/fs/cgroup/cpuacct,cpu \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged=true \
+      google/cadvisor:latest
+    ```
+  </Tab>
+  <Tab title="Debian">
+    Debian disables the memory cgroup by default, which prevents cAdvisor from gathering memory statistics. Enable it by adding the following to your kernel boot parameters in `/etc/default/grub`:
+
+    ```
+    GRUB_CMDLINE_LINUX="cgroup_enable=memory swapaccount=1"
+    ```
+
+    Then run `sudo update-grub` and reboot. See the [upstream issue](https://github.com/google/cadvisor/issues/432) for further details.
+  </Tab>
+  <Tab title="LXC Docker exec driver">
+    When Docker is using the LXC exec driver, cgroup mounts are not automatically discovered. Specify each cgroup subsystem explicitly:
+
+    ```bash
+    VERSION=0.55.1
+    sudo docker run \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/cgroup/cpu:/cgroup/cpu \
+      --volume=/cgroup/cpuacct:/cgroup/cpuacct \
+      --volume=/cgroup/cpuset:/cgroup/cpuset \
+      --volume=/cgroup/memory:/cgroup/memory \
+      --volume=/cgroup/blkio:/cgroup/blkio \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+  </Tab>
+  <Tab title="Invalid bindmount (/)">
+    Older Docker versions may reject a bindmount of the host root (`/`). Start cAdvisor without that volume:
+
+    ```bash
+    VERSION=0.55.1
+    sudo docker run \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+
+    cAdvisor degrades gracefully by dropping stats that depend on access to the machine root filesystem.
+  </Tab>
+</Tabs>
+
+## Runtime options
+
+cAdvisor exposes a large set of flags to tune its behaviour at startup. Key categories include:
+
+| Category | Example flags |
+|---|---|
+| HTTP server | `--port`, `--listen_ip`, `--url_base_prefix` |
+| Metrics selection | `--enable_metrics`, `--disable_metrics` |
+| Housekeeping intervals | `--housekeeping_interval`, `--global_housekeeping_interval` |
+| Docker connection | `--docker`, `--docker-tls` |
+| Storage backend | `--storage_driver`, `--storage_duration` |
+| Perf events | `--perf_events_config` |
+| Logging | `--logtostderr`, `--v` |
+
+<Tip>
+  For the full flag reference with default values and descriptions, see the [runtime options](/configuration/runtime-options) page.
+</Tip>

@@ -1,0 +1,134 @@
+---
+title: "Selectively Enable or Disable cAdvisor Metric Groups"
+description: "How to enable or disable individual cAdvisor metric groups using --disable_metrics and --enable_metrics, with a full reference table for every option."
+---
+
+cAdvisor organizes the statistics it collects into named metric groups. You can opt individual groups in or out at startup using the `--disable_metrics` and `--enable_metrics` flags, letting you reduce cardinality, lower overhead, or unlock metrics that are off by default. The metrics are ultimately exposed via a Prometheus-compatible HTTP endpoint.
+
+## Flags
+
+<ParamField body="--disable_metrics" type="string">
+  Comma-separated list of metric groups to disable. The default value already disables several resource-intensive or rarely-needed groups. Any group listed here will not be collected or exported.
+
+  ```bash
+  --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp
+  ```
+</ParamField>
+
+<ParamField body="--enable_metrics" type="string">
+  Comma-separated list of metric groups to enable. **When this flag is set it overrides `--disable_metrics` entirely.** Only the groups listed here will be collected; all others are disabled.
+
+  ```bash
+  --enable_metrics=cpu,memory,disk,diskIO,network
+  ```
+</ParamField>
+
+<ParamField body="--prometheus_endpoint" type="string" default="/metrics">
+  HTTP path on which Prometheus metrics are served.
+
+  ```bash
+  --prometheus_endpoint="/metrics"
+  ```
+</ParamField>
+
+<ParamField body="--application_metrics_count_limit" type="integer" default="100">
+  Maximum number of application-level metrics stored per container.
+
+  ```bash
+  --application_metrics_count_limit=100
+  ```
+</ParamField>
+
+<Note>
+  When `--enable_metrics` is provided, it takes full precedence over `--disable_metrics`. Do not combine both flags expecting additive behavior—use one or the other.
+</Note>
+
+## Default disabled metrics
+
+The following groups are **disabled by default** because they are either resource-intensive, require special kernel support, or are not broadly applicable:
+
+| Group | Reason disabled by default |
+|---|---|
+| `advtcp` | Advanced TCP stats; high cardinality |
+| `cpu_topology` | Requires additional kernel topology data |
+| `cpuset` | cpuset cgroup controller stats |
+| `hugetlb` | Only relevant on systems using hugepages |
+| `memory_numa` | Per-NUMA-node memory breakdown |
+| `process` | Per-process file descriptors, sockets, threads |
+| `referenced_memory` | Intrusive: writes to `/proc/PID/clear_refs` |
+| `resctrl` | Requires Intel RDT hardware and kernel support |
+| `sched` | CPU scheduler stats |
+| `tcp` | TCP connection state breakdown |
+| `udp` | UDP connection state breakdown |
+
+## All metric groups
+
+The table below covers every option accepted by `--disable_metrics` and `--enable_metrics`.
+
+| Option | Default state | Description |
+|---|---|---|
+| `advtcp` | disabled | Advanced TCP connection statistics (`container_network_advance_tcp_stats_total`) |
+| `app` | enabled | Application metrics collected via the built-in collector |
+| `cpu` | enabled | CPU usage, CFS throttling, and system/user time |
+| `cpuLoad` | enabled | CPU load average over 10 seconds and container task states |
+| `cpu_topology` | disabled | Machine-level CPU topology: cache sizes, NUMA distances, thread siblings |
+| `cpuset` | disabled | cpuset cgroup controller memory migration status |
+| `disk` | enabled | Filesystem inode and byte usage per device |
+| `diskIO` | enabled | Block I/O bytes, time, and merge counts |
+| `hugetlb` | disabled | Hugepage usage, maximum usage, and limit hits |
+| `memory` | enabled | RSS, cache, working set, swap, and memory failure counts |
+| `memory_numa` | disabled | Per-NUMA-node page counts (`container_memory_numa_pages`) |
+| `network` | enabled | Bytes, packets, errors, and drops per network interface |
+| `oom_event` | enabled | Out-of-memory event counter (`container_oom_events_total`) |
+| `percpu` | enabled | Expose core perf events per CPU rather than aggregated; see [Perf Events](/configuration/perf-events) |
+| `perf_event` | enabled | Hardware performance counters via Linux perf; requires libpfm build flag |
+| `process` | disabled | Process count, thread count, file descriptors, sockets, and ulimits |
+| `referenced_memory` | disabled | Referenced bytes from `/proc/smaps`; intrusive—clears referenced flags |
+| `resctrl` | disabled | Intel RDT last-level cache occupancy and memory bandwidth (MBM) |
+| `sched` | disabled | CPU scheduler run periods, runqueue wait time, and run time |
+| `tcp` | disabled | TCP connection state counts (IPv4) |
+| `udp` | disabled | UDP connection state counts |
+
+## Prometheus endpoint
+
+cAdvisor serves Prometheus metrics on `/metrics` by default. Configure Prometheus to scrape this endpoint:
+
+```yaml
+scrape_configs:
+  - job_name: cadvisor
+    static_configs:
+      - targets: ['localhost:8080']
+    metrics_path: /metrics
+```
+
+Change the path with `--prometheus_endpoint` if you run cAdvisor behind a proxy or need a custom path:
+
+```bash
+cadvisor --prometheus_endpoint="/cadvisor/metrics"
+```
+
+## Examples
+
+Enable only the metrics needed for a CPU and memory dashboard:
+
+```bash
+cadvisor --enable_metrics=cpu,cpuLoad,memory
+```
+
+Disable only TCP/UDP stats while keeping everything else at its default:
+
+```bash
+cadvisor --disable_metrics=tcp,udp
+```
+
+Enable perf event collection with per-CPU breakdown (requires a `--perf_events_config` file):
+
+```bash
+cadvisor \
+  --enable_metrics=cpu,memory,perf_event \
+  --perf_events_config=/etc/cadvisor/perf.json
+```
+
+<Tip>
+  Aggregating perf events across CPUs (by adding `percpu` to `--disable_metrics`) substantially reduces the number of time series produced. Use this on machines with many cores when per-CPU breakdown is not needed.
+</Tip>

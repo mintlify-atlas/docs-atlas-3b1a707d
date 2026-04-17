@@ -1,0 +1,230 @@
+---
+title: "cAdvisor Storage Drivers: Exporting Container Stats"
+description: "Configure cAdvisor to push container metrics to InfluxDB, Elasticsearch, Kafka, StatsD, Redis, BigQuery, or stdout using the --storage_driver flag."
+---
+
+By default cAdvisor holds a short in-memory history of container stats (controlled by `--storage_duration`). Storage drivers let you push that data to an external backend for long-term retention, dashboarding, or alerting. You enable a driver with the `--storage_driver` flag and configure the connection with a set of shared flags—some backends also accept driver-specific flags.
+
+## Selecting a driver
+
+```bash
+--storage_driver=influxdb
+```
+
+Accepted values are: `bigquery`, `elasticsearch`, `influxdb`, `kafka`, `redis`, `statsd`, `stdout`. An empty value (the default) disables external storage.
+
+## Common flags
+
+These flags are shared across most storage backends.
+
+<ParamField body="--storage_driver_buffer_duration" type="duration" default="1m0s">
+  Writes are buffered in memory for this duration, then committed to the backend as a single transaction. Reduces write amplification at the cost of up to one buffer period of data loss on crash.
+</ParamField>
+
+<ParamField body="--storage_driver_db" type="string" default="cadvisor">
+  Database (or index/topic) name to write into.
+</ParamField>
+
+<ParamField body="--storage_driver_host" type="string" default="localhost:8086">
+  `host:port` of the storage backend.
+</ParamField>
+
+<ParamField body="--storage_driver_user" type="string" default="root">
+  Username for database authentication.
+</ParamField>
+
+<ParamField body="--storage_driver_password" type="string" default="root">
+  Password for database authentication.
+</ParamField>
+
+<ParamField body="--storage_driver_secure" type="boolean" default="false">
+  Use a TLS/secure connection to the backend.
+</ParamField>
+
+<ParamField body="--storage_driver_table" type="string" default="stats">
+  Table or measurement name to write into.
+</ParamField>
+
+<Warning>
+  The default credentials (`root`/`root`) are placeholders. Always set `--storage_driver_user` and `--storage_driver_password` to real values in production.
+</Warning>
+
+## Backend setup instructions
+
+<Tabs>
+
+  <Tab title="InfluxDB">
+
+    [InfluxDB](https://influxdb.com/) is a time-series database well-suited to storing cAdvisor metrics alongside Grafana dashboards.
+
+    <Steps>
+      <Step title="Set the storage driver">
+        ```bash
+        cadvisor --storage_driver=influxdb
+        ```
+      </Step>
+      <Step title="Configure the connection">
+        ```bash
+        cadvisor \
+          --storage_driver=influxdb \
+          --storage_driver_host=localhost:8086 \
+          --storage_driver_db=cadvisor \
+          --storage_driver_user=root \
+          --storage_driver_password=root \
+          --storage_driver_secure=false \
+          --storage_driver_buffer_duration=60s
+        ```
+      </Step>
+      <Step title="Set a retention policy (optional)">
+        Use the InfluxDB-specific flag to target a non-default retention policy:
+
+        ```bash
+        --storage_driver_influxdb_retention_policy=""
+        ```
+
+        An empty string uses the default retention policy of the target database.
+      </Step>
+    </Steps>
+
+    <Tip>
+      Brian Christner's post on [setting up Docker monitoring](https://www.brianchristner.io/how-to-setup-docker-monitoring) covers a full cAdvisor + InfluxDB + Grafana stack. A Docker Compose reference is also available at [docker-monitoring](https://github.com/dalekurt/docker-monitoring/blob/master/docker-compose.yml).
+    </Tip>
+
+  </Tab>
+
+  <Tab title="Elasticsearch">
+
+    [Elasticsearch](https://www.elastic.co/) stores cAdvisor stats as JSON documents, making them queryable with Kibana or the Elasticsearch API.
+
+    <Steps>
+      <Step title="Set the storage driver">
+        ```bash
+        cadvisor --storage_driver=elasticsearch
+        ```
+      </Step>
+      <Step title="Specify the Elasticsearch host">
+        ```bash
+        cadvisor \
+          --storage_driver=elasticsearch \
+          --storage_driver_es_host="http://elasticsearch:9200"
+        ```
+
+        Unlike most backends, Elasticsearch uses its own `--storage_driver_es_host` flag rather than `--storage_driver_host`.
+      </Step>
+      <Step title="Configure optional Elasticsearch flags">
+        ```bash
+        # Document type name. Default: "stats"
+        --storage_driver_es_type="stats"
+
+        # Enable cluster sniffing to auto-discover all nodes. Default: false
+        --storage_driver_es_enable_sniffer=false
+        ```
+      </Step>
+    </Steps>
+
+    <Tip>
+      For a complete ELK stack tutorial with cAdvisor, see [docker-elk-cadvisor-dashboards](https://github.com/gregbkr/docker-elk-cadvisor-dashboards).
+    </Tip>
+
+  </Tab>
+
+  <Tab title="Kafka">
+
+    [Kafka](http://kafka.apache.org/) receives cAdvisor stats as a message stream, which downstream consumers can process or store.
+
+    <Steps>
+      <Step title="Set the storage driver">
+        ```bash
+        cadvisor --storage_driver=kafka
+        ```
+      </Step>
+      <Step title="Specify a broker and topic">
+        Without these flags, cAdvisor defaults to `localhost:9092` as the broker and `stats` as the topic.
+
+        ```bash
+        cadvisor \
+          --storage_driver=kafka \
+          --storage_driver_kafka_broker_list=localhost:9092 \
+          --storage_driver_kafka_topic=cadvisor-stats
+        ```
+      </Step>
+      <Step title="Enable TLS client auth (optional)">
+        Kafka v9.0+ supports TLS client authentication:
+
+        ```bash
+        # Path to Certificate Authority certificate
+        --storage_driver_kafka_ssl_ca=/path/to/ca.pem
+
+        # Path to client certificate
+        --storage_driver_kafka_ssl_cert=/path/to/client_cert.pem
+
+        # Path to client certificate key
+        --storage_driver_kafka_ssl_key=/path/to/client_key.pem
+
+        # Verify SSL certificate chain (default: true)
+        --storage_driver_kafka_ssl_verify=true
+        ```
+      </Step>
+    </Steps>
+
+  </Tab>
+
+  <Tab title="StatsD">
+
+    [StatsD](https://github.com/etsy/statsd) is a lightweight UDP-based metrics aggregator. cAdvisor pushes stats to it using the shared `--storage_driver_host` flag.
+
+    <Steps>
+      <Step title="Set the storage driver">
+        ```bash
+        cadvisor --storage_driver=statsd
+        ```
+      </Step>
+      <Step title="Point cAdvisor at your StatsD instance">
+        The default StatsD port is 8125.
+
+        ```bash
+        cadvisor \
+          --storage_driver=statsd \
+          --storage_driver_host=localhost:8125
+        ```
+      </Step>
+    </Steps>
+
+  </Tab>
+
+  <Tab title="Redis">
+
+    [Redis](http://redis.io/) stores cAdvisor stats using the shared connection flags. No Redis-specific flags are required beyond the common set.
+
+    ```bash
+    cadvisor \
+      --storage_driver=redis \
+      --storage_driver_host=localhost:6379 \
+      --storage_driver_password=mypassword
+    ```
+
+  </Tab>
+
+  <Tab title="BigQuery">
+
+    [BigQuery](https://cloud.google.com/bigquery/) is Google Cloud's managed data warehouse. BigQuery storage requires additional configuration for Google Cloud authentication. Refer to the [cAdvisor GitHub repository](https://github.com/google/cadvisor) for detailed setup instructions.
+
+    ```bash
+    cadvisor --storage_driver=bigquery
+    ```
+
+  </Tab>
+
+  <Tab title="stdout">
+
+    Write stats to standard output as JSON. Useful for debugging or piping into another tool.
+
+    ```bash
+    cadvisor --storage_driver=stdout
+    ```
+
+    No additional flags are required.
+
+  </Tab>
+
+</Tabs>

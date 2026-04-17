@@ -1,0 +1,131 @@
+---
+title: "cAdvisor Prometheus Machine Hardware Metrics Reference"
+description: "Complete reference for all machine_ Prometheus metrics exposed by cAdvisor, covering CPU topology, memory, DIMM, NUMA nodes, and NVM hardware details."
+---
+
+cAdvisor exposes hardware-level statistics about the host machine as Prometheus metrics alongside its container metrics. These machine-level metrics use the `machine_` prefix and describe the physical or virtual hardware that containers run on — including CPU topology, installed memory, DIMM modules, NUMA node configuration, and non-volatile memory (NVM) devices. They are served at the same `/metrics` endpoint as container metrics (configurable via `--prometheus_endpoint`).
+
+<Info>
+  Several machine metrics require specific option parameters (`cpu_topology`) or additional build flags (`libipmctl`) to be emitted. These requirements are noted in the tables below.
+</Info>
+
+## CPU metrics
+
+| Metric name | Type | Description | Unit | Option parameter |
+|---|---|---|---|---|
+| `machine_cpu_cores` | Gauge | Number of logical CPU cores | | |
+| `machine_cpu_physical_cores` | Gauge | Number of physical CPU cores | | |
+| `machine_cpu_sockets` | Gauge | Number of CPU sockets | | |
+| `machine_cpu_cache_capacity_bytes` | Gauge | Cache size in bytes assigned to NUMA node and CPU core | bytes | `cpu_topology` |
+| `machine_thread_siblings_count` | Gauge | Number of CPU thread siblings | | `cpu_topology` |
+
+<Note>
+  `machine_cpu_cache_capacity_bytes` and `machine_thread_siblings_count` are only emitted when `cpu_topology` is included in the enabled metrics set. Enable it with `--enable_metrics=cpu_topology`.
+</Note>
+
+`machine_cpu_cache_capacity_bytes` carries labels identifying both the NUMA node and the CPU core, allowing you to understand per-core cache allocation on multi-socket systems.
+
+## Memory metrics
+
+| Metric name | Type | Description | Unit | Option parameter |
+|---|---|---|---|---|
+| `machine_memory_bytes` | Gauge | Amount of memory installed on the machine | bytes | |
+| `machine_swap_bytes` | Gauge | Amount of swap memory available on the machine | bytes | |
+
+These metrics are always available with no option parameter or build flag requirements. They reflect the total installed RAM and swap capacity of the host as seen by the operating system.
+
+## DIMM metrics
+
+DIMM metrics expose information retrieved from the sysfs EDAC (Error Detection and Correction) per-DIMM API at `/sys/devices/system/edac/mc/`, which was introduced in Linux kernel 3.6.
+
+| Metric name | Type | Description | Unit | Option parameter |
+|---|---|---|---|---|
+| `machine_dimm_capacity_bytes` | Gauge | Total RAM DIMM capacity (all types of memory modules) labeled by dimm type | bytes | |
+| `machine_dimm_count` | Gauge | Number of RAM DIMM (all types of memory modules) labeled by dimm type | | |
+
+Both metrics carry a label identifying the DIMM type (e.g. `Unbuffered-DDR4`). If the sysfs EDAC API is not available on the system (e.g. in virtualized environments or kernels older than 3.6), these metrics will not be emitted.
+
+## NUMA node metrics
+
+<Note>
+  All NUMA node metrics require `cpu_topology` in the enabled metrics set. Enable with `--enable_metrics=cpu_topology`.
+</Note>
+
+| Metric name | Type | Description | Unit | Option parameter |
+|---|---|---|---|---|
+| `machine_node_memory_capacity_bytes` | Gauge | Amount of memory assigned to NUMA node | bytes | `cpu_topology` |
+| `machine_node_hugepages_count` | Gauge | Number of hugepages assigned to NUMA node | | `cpu_topology` |
+| `machine_node_distance` | Gauge | Distance between NUMA node and target NUMA node | | `cpu_topology` |
+
+These metrics carry a `node` label identifying the NUMA node index. `machine_node_distance` additionally carries a `target_node` label, exposing the full NUMA distance matrix — essential for identifying cross-NUMA memory access penalties on multi-socket systems.
+
+## NVM (Non-Volatile Memory) metrics
+
+<Warning>
+  NVM metrics require cAdvisor to be built with the `libipmctl` build flag. This library is used to communicate with Intel Optane DC Persistent Memory modules. Without this flag, these metrics are not available regardless of flags passed to `--enable_metrics`.
+</Warning>
+
+| Metric name | Type | Description | Unit | Build flag |
+|---|---|---|---|---|
+| `machine_nvm_capacity` | Gauge | NVM capacity labeled by NVM mode (memory mode or app direct mode) | bytes | `libipmctl` |
+| `machine_nvm_avg_power_budget_watts` | Gauge | NVM power budget | watts | `libipmctl` |
+
+`machine_nvm_capacity` carries a `mode` label with values such as `memory_mode` or `app_direct`, reflecting how the NVM device is configured. This allows you to distinguish capacity allocated for use as volatile memory extension versus persistent storage.
+
+## Labels on machine metrics
+
+Unlike container metrics, machine metrics do not carry per-container identity labels. The following label patterns appear across machine metrics:
+
+| Label | Metrics | Description |
+|---|---|---|
+| `node` | `machine_node_*`, `machine_cpu_cache_capacity_bytes` | NUMA node index |
+| `target_node` | `machine_node_distance` | Target NUMA node for the distance measurement |
+| `type` | `machine_dimm_*` | DIMM type string (from EDAC API) |
+| `mode` | `machine_nvm_capacity` | NVM operating mode (`memory_mode` or `app_direct`) |
+
+## Example PromQL queries
+
+```promql
+# Total installed memory across all machines
+machine_memory_bytes
+```
+
+```promql
+# Memory capacity per NUMA node
+machine_node_memory_capacity_bytes
+```
+
+```promql
+# Number of logical CPU cores per machine
+machine_cpu_cores
+```
+
+```promql
+# Ratio of physical to logical cores (SMT/hyperthreading factor)
+machine_cpu_cores / machine_cpu_physical_cores
+```
+
+```promql
+# Total DIMM capacity by type
+sum by (type) (machine_dimm_capacity_bytes)
+```
+
+```promql
+# NUMA distance matrix — useful for identifying remote memory penalties
+machine_node_distance
+```
+
+```promql
+# L3 cache capacity per NUMA node (sum across all cores in the node)
+sum by (node) (machine_cpu_cache_capacity_bytes)
+```
+
+```promql
+# NVM capacity available in memory mode
+machine_nvm_capacity{mode="memory_mode"}
+```
+
+```promql
+# Available swap relative to installed memory (swap ratio)
+machine_swap_bytes / machine_memory_bytes
+```

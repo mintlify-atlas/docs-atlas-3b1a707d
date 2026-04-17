@@ -1,80 +1,178 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get Started with cAdvisor: Docker Quickstart Guide"
+description: "Get cAdvisor collecting container metrics on your machine with a single Docker command, then verify it works via the web UI, Prometheus endpoint, and REST API."
 ---
 
-## Get started in three steps
+cAdvisor ships as a ready-to-run Docker image that monitors the entire host — every container, every cgroup — with no extra configuration. The steps below take you from zero to a live metrics feed in under two minutes.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Run cAdvisor">
+    Pull and start the official cAdvisor image. The command mounts the host paths that cAdvisor needs to read cgroup and Docker state:
 
-### Step 1: Set up your local environment
+    ```bash
+    VERSION=0.55.1
+    sudo docker run \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    cAdvisor starts in the background and listens on port 8080.
 
-### Step 2: Deploy your changes
+    <Note>
+      For versions prior to v0.53.0, use `gcr.io/cadvisor/cadvisor` instead of `ghcr.io/google/cadvisor`. Always use the latest release version from the [GitHub releases page](https://github.com/google/cadvisor/releases).
+    </Note>
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+  <Step title="Verify cAdvisor is running">
+    Check that the container started cleanly:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    docker ps --filter name=cadvisor
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    You should see the `cadvisor` container in the `Up` state. You can also tail the logs:
 
-### Step 3: Go live
+    ```bash
+    docker logs cadvisor
+    ```
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Open the web UI">
+    Navigate to `http://localhost:8080/` in your browser. The built-in web interface shows live resource graphs for every container currently running on the host — CPU, memory, filesystem, and network.
+
+    To browse a specific container, append its name to the URL:
+
+    ```
+    http://localhost:8080/docker/<container-name>
+    ```
+  </Step>
+
+  <Step title="Scrape the Prometheus endpoint">
+    cAdvisor exposes a Prometheus-format metrics endpoint at `/metrics`. Confirm it is responding:
+
+    ```bash
+    curl http://localhost:8080/metrics | head -20
+    ```
+
+    You should see lines like `container_cpu_usage_seconds_total`, `container_memory_usage_bytes`, and `machine_cpu_cores`. Add a scrape job to your `prometheus.yml` to start collecting:
+
+    ```yaml
+    scrape_configs:
+      - job_name: cadvisor
+        static_configs:
+          - targets: ['localhost:8080']
+    ```
+  </Step>
+
+  <Step title="Query the REST API">
+    cAdvisor also exposes a versioned REST API. Retrieve stats for all Docker containers recursively:
+
+    ```bash
+    curl http://localhost:8080/api/v2.0/stats?type=docker&recursive=true
+    ```
+
+    To list all containers cAdvisor is currently tracking:
+
+    ```bash
+    curl http://localhost:8080/api/v2.0/attributes?type=docker&recursive=true
+    ```
+  </Step>
+</Steps>
+
+## Platform-specific notes
+
+<Tabs>
+  <Tab title="CentOS / RHEL / Fedora">
+    These distributions lock down containers more tightly. cAdvisor needs access to the Docker daemon socket and must be run with `--privileged=true`.
+
+    On some versions of RHEL and CentOS the cgroup hierarchies are mounted at `/cgroup` rather than `/sys/fs/cgroup`. Add an extra volume mount in that case:
+
+    ```bash
+    VERSION=0.55.1
+    sudo docker run \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --volume=/cgroup:/cgroup:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged=true \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+
+    <Warning>
+      For RedHat 7 hosts, the default run command may produce OCI errors. See the [running guide](/running) for the RedHat 7-specific command.
+    </Warning>
+  </Tab>
+  <Tab title="Debian">
+    Debian disables the memory cgroup by default, which prevents cAdvisor from gathering memory statistics. To enable it, add the following to your kernel boot parameters:
+
+    ```
+    cgroup_enable=memory swapaccount=1
+    ```
+
+    Refer to the [Debian memory cgroup issue](https://github.com/google/cadvisor/issues/432) for step-by-step instructions.
+  </Tab>
+  <Tab title="Docker with user namespaces">
+    If the Docker daemon is running with user namespace remapping enabled, add `--userns=host` to the `docker run` command so cAdvisor can connect to the Docker daemon:
+
+    ```bash
+    sudo docker run \
+      --userns=host \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+  </Tab>
+</Tabs>
+
+## What's mounted and why
+
+| Volume | Mode | Purpose |
+|---|---|---|
+| `/:/rootfs` | `ro` | Machine-wide filesystem stats (disk usage, inodes) |
+| `/var/run` | `ro` | Docker daemon socket at `/var/run/docker.sock` |
+| `/sys` | `ro` | cgroup hierarchy and kernel sysfs data |
+| `/var/lib/docker/` | `ro` | Docker container metadata and layer information |
+| `/dev/disk/` | `ro` | Block device stats for disk I/O metrics |
+| `--device=/dev/kmsg` | — | Kernel message log, used for OOM event detection |
+
+`--privileged` grants cAdvisor the capabilities needed to read cgroup data from procfs and to access device files on the host.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Running modes" icon="server" href="/running">
+    Run cAdvisor with Boot2Docker or as a standalone binary without Docker
+  </Card>
+  <Card title="Runtime options" icon="sliders" href="/configuration/runtime-options">
+    Tune housekeeping intervals, enable/disable metric groups, configure storage
+  </Card>
+  <Card title="Prometheus integration" icon="chart-line" href="/monitoring/prometheus">
+    Configure Prometheus to scrape cAdvisor and set up alerting rules
+  </Card>
+  <Card title="REST API" icon="code" href="/api/overview">
+    Explore all versioned API endpoints for container stats and events
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

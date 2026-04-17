@@ -1,0 +1,114 @@
+---
+title: "Scrape cAdvisor Container and Machine Metrics via Prometheus"
+description: "Learn how cAdvisor exposes container and hardware metrics via its Prometheus endpoint, configure scrape targets, and explore the key metrics available."
+---
+
+cAdvisor exposes container and hardware statistics as Prometheus metrics out of the box. By default, these metrics are served at the `/metrics` HTTP endpoint on the same port cAdvisor is listening on, so no additional setup is required to start scraping. You can customize the endpoint path and control which metric groups are collected using command-line flags.
+
+## Configuring the metrics endpoint
+
+The Prometheus endpoint is enabled automatically. Use the following flags to adjust its behavior:
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-prometheus_endpoint` | `/metrics` | HTTP path where Prometheus metrics are exposed |
+| `-disable_metrics` | — | Comma-separated list of metric groups to disable |
+| `-enable_metrics` | — | Comma-separated list of metric groups to enable (overrides defaults) |
+
+```bash
+# Expose metrics at a custom path
+cadvisor --prometheus_endpoint="/cadvisor/metrics"
+
+# Disable disk I/O metrics to reduce cardinality
+cadvisor --disable_metrics=diskIO
+```
+
+<Note>
+Some metrics require cAdvisor to be built with additional flags (for example, `libpfm` for perf events and `libipmctl` for NVM metrics). The optional build flag is noted in the metric tables below.
+</Note>
+
+## Adding cAdvisor as a Prometheus scrape target
+
+Add a job to your `prometheus.yml` to scrape cAdvisor:
+
+```yaml prometheus.yml
+scrape_configs:
+  - job_name: cadvisor
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - localhost:8080
+```
+
+For dynamic environments such as Kubernetes, use the appropriate service discovery mechanism. See the [Prometheus configuration docs](https://prometheus.io/docs/operating/configuration/) for details.
+
+## Key container metrics
+
+The table below lists a representative selection of the container metrics cAdvisor exposes. The **option parameter** column shows the value to pass to `-disable_metrics` / `-enable_metrics` to control that group.
+
+| Metric name | Type | Description | Unit | Option |
+|-------------|------|-------------|------|--------|
+| `container_cpu_usage_seconds_total` | Counter | Cumulative CPU time consumed | seconds | `cpu` |
+| `container_cpu_system_seconds_total` | Counter | Cumulative system CPU time consumed | seconds | `cpu` |
+| `container_cpu_user_seconds_total` | Counter | Cumulative user CPU time consumed | seconds | `cpu` |
+| `container_cpu_cfs_throttled_seconds_total` | Counter | Total time the container has been CPU-throttled | seconds | `cpu` |
+| `container_memory_usage_bytes` | Gauge | Current memory usage, including all memory regardless of when it was accessed | bytes | `memory` |
+| `container_memory_working_set_bytes` | Gauge | Current working set | bytes | `memory` |
+| `container_memory_rss` | Gauge | Size of RSS | bytes | `memory` |
+| `container_memory_cache` | Gauge | Total page cache memory | bytes | `memory` |
+| `container_memory_swap` | Gauge | Container swap usage | bytes | `memory` |
+| `container_network_receive_bytes_total` | Counter | Cumulative bytes received | bytes | `network` |
+| `container_network_transmit_bytes_total` | Counter | Cumulative bytes transmitted | bytes | `network` |
+| `container_network_receive_errors_total` | Counter | Cumulative errors while receiving | — | `network` |
+| `container_network_transmit_errors_total` | Counter | Cumulative errors while transmitting | — | `network` |
+| `container_network_receive_packets_dropped_total` | Counter | Cumulative packets dropped while receiving | — | `network` |
+| `container_fs_usage_bytes` | Gauge | Bytes consumed by the container on this filesystem | bytes | `disk` |
+| `container_fs_limit_bytes` | Gauge | Bytes the container can consume on this filesystem | bytes | `disk` |
+| `container_fs_reads_bytes_total` | Counter | Cumulative bytes read | bytes | `diskIO` |
+| `container_fs_writes_bytes_total` | Counter | Cumulative bytes written | bytes | `diskIO` |
+| `container_start_time_seconds` | Gauge | Container start time since Unix epoch | seconds | — |
+| `container_last_seen` | Gauge | Last time the container was seen by the exporter | timestamp | — |
+| `container_oom_events_total` | Counter | Out-of-memory events observed | — | `oom_event` |
+| `container_processes` | Gauge | Number of processes running inside the container | — | `process` |
+| `container_threads` | Gauge | Number of threads running inside the container | — | `process` |
+| `container_tasks_state` | Gauge | Number of tasks in a given state (`sleeping`, `running`, `stopped`, `uninterruptible`, `ioawaiting`) | — | `cpuLoad` |
+
+For the complete list of all container metrics, see the [upstream prometheus.md](https://github.com/google/cadvisor/blob/master/docs/storage/prometheus.md).
+
+## Hardware metrics
+
+cAdvisor also exposes host-level hardware metrics:
+
+| Metric name | Type | Description | Unit | Option |
+|-------------|------|-------------|------|--------|
+| `machine_cpu_cores` | Gauge | Number of logical CPU cores | — | — |
+| `machine_cpu_physical_cores` | Gauge | Number of physical CPU cores | — | — |
+| `machine_cpu_sockets` | Gauge | Number of CPU sockets | — | — |
+| `machine_memory_bytes` | Gauge | Amount of memory installed on the machine | bytes | — |
+| `machine_swap_bytes` | Gauge | Amount of swap memory available on the machine | bytes | — |
+| `machine_cpu_cache_capacity_bytes` | Gauge | Cache size assigned to NUMA node and CPU core | bytes | `cpu_topology` |
+| `machine_node_memory_capacity_bytes` | Gauge | Amount of memory assigned to NUMA node | bytes | `cpu_topology` |
+| `machine_dimm_capacity_bytes` | Gauge | Total RAM DIMM capacity | bytes | — |
+
+## Labels on metrics
+
+Every container metric carries a set of base labels that identify the container:
+
+| Label | Description |
+|-------|-------------|
+| `id` | Container cgroup path (e.g., `/docker/<container_id>`) |
+| `image` | Container image name |
+| `name` | Container name |
+| `namespace` | Kubernetes namespace (when running in Kubernetes) |
+| `pod` | Kubernetes pod name (when running in Kubernetes) |
+| `container` | Kubernetes container name (when running in Kubernetes) |
+
+Additional labels appear on specific metrics — for example, `device` on filesystem metrics and `interface` on network metrics.
+
+## Grafana dashboard
+
+[vegasbrianc](https://github.com/vegasbrianc) provides a [starter project](https://github.com/vegasbrianc/prometheus) that combines cAdvisor, Prometheus, and a ready-to-use [Grafana dashboard](https://github.com/vegasbrianc/grafana_dashboard) for container monitoring. This is a convenient starting point for visualizing the metrics described above.
+
+<Tip>
+CenturyLink Labs published a detailed walkthrough on [Monitoring Docker services with Prometheus + cAdvisor](https://www.ctl.io/developers/blog/post/monitoring-docker-services-with-prometheus/). Note that the PromDash sections are outdated — Grafana is the current recommended UI.
+</Tip>

@@ -1,0 +1,98 @@
+---
+title: "cAdvisor: Container Advisor – Overview & Architecture"
+description: "Learn what cAdvisor is, how its daemon model and cgroup-based collection work, and what CPU, memory, disk, network, and perf metrics it exposes."
+---
+
+cAdvisor (Container Advisor) is an open-source, lightweight daemon that continuously collects, aggregates, processes, and exports resource-usage and performance data for every container running on a host. Originally built at Google, it provides a unified view of container metrics — per container and machine-wide — without requiring any changes to your containers or workloads.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run cAdvisor in under two minutes with a single Docker command
+  </Card>
+  <Card title="Running modes" icon="server" href="/running">
+    Docker, Boot2Docker, standalone binary, and platform-specific notes
+  </Card>
+  <Card title="Prometheus metrics" icon="chart-line" href="/monitoring/prometheus">
+    Scrape container and hardware metrics directly into Prometheus
+  </Card>
+  <Card title="REST API reference" icon="code" href="/api/overview">
+    Versioned endpoints for container stats, specs, and events
+  </Card>
+</CardGroup>
+
+## What problems cAdvisor solves
+
+Containers share the host kernel and its control groups (cgroups), but the standard tooling (`top`, `ps`, `df`) reports host-level aggregate data and gives no per-container breakdown. cAdvisor closes that gap:
+
+- **Per-container resource isolation visibility** — see exactly how much CPU, memory, and I/O each container is consuming, not just the host total.
+- **Historical trending** — cAdvisor keeps a configurable in-memory window (default 2 minutes) of fine-grained samples so you can observe short-lived spikes.
+- **Unified export** — the same data is available through a web UI, a versioned REST API, and a Prometheus endpoint, so it slots into any existing monitoring stack without an agent swap.
+- **Nested container hierarchies** — cAdvisor's container abstraction mirrors the lmctfy model, so cgroups nested inside other cgroups are tracked correctly.
+
+## Architecture
+
+cAdvisor runs as a single static binary with no external runtime dependencies. Its internal pipeline follows four stages:
+
+1. **Collection** — A manager polls each container's cgroup filesystem (`/sys/fs/cgroup`) and procfs (`/proc`) at configurable housekeeping intervals (default: every 1 second per container, every 1 minute globally). The global housekeeping pass discovers new and removed containers; per-container passes gather fresh samples.
+2. **Aggregation** — Raw counter values (CPU ticks, network bytes, etc.) are converted into rates and statistics. cAdvisor maintains histograms of complete historical usage so percentile data is available without an external time-series database.
+3. **Processing** — Container metadata (image name, labels, environment variables) is merged with the stat samples. Optional subsystems — perf events, resctrl, application-level metrics — are evaluated here.
+4. **Export** — The processed data is served over HTTP: a web UI at `/`, a versioned REST API under `/api/`, and a Prometheus scrape endpoint at `/metrics` (configurable with `--prometheus_endpoint`).
+
+<Note>
+  cAdvisor discovers new containers via Linux kernel events, so it typically detects container start and stop within milliseconds. The global housekeeping interval acts as a safety net for any missed events.
+</Note>
+
+## What cAdvisor monitors
+
+cAdvisor collects statistics for every container running on the host and exposes them both per-container and machine-wide.
+
+<CardGroup cols={3}>
+  <Card title="CPU & load" icon="microchip">
+    Per-CPU and aggregate usage, throttling, and optional CPU load reader
+  </Card>
+  <Card title="Memory" icon="memory">
+    Working set, RSS, cache, swap, and optional NUMA-node breakdown
+  </Card>
+  <Card title="Filesystem & disk I/O" icon="hard-drive">
+    Reads, writes, inodes, capacity limits, and weighted I/O time per device
+  </Card>
+  <Card title="Network" icon="network-wired">
+    Bytes, packets, errors, and drops per interface; optional TCP/UDP tables
+  </Card>
+  <Card title="Perf events" icon="gauge-high">
+    Hardware performance counters (instructions, cache misses, etc.) via Linux perf subsystem and libpfm4
+  </Card>
+  <Card title="OOM events" icon="bell">
+    Out-of-memory kill events streamed through the REST API
+  </Card>
+</CardGroup>
+
+The full list of available metric groups is controlled by `--disable_metrics` and `--enable_metrics`. By default, the following are **disabled** because they add overhead or require extra privileges:
+
+```
+advtcp, cpu_topology, cpuset, hugetlb, memory_numa,
+process, referenced_memory, resctrl, sched, tcp, udp
+```
+
+## Key features
+
+- **Native Docker support** — connects to the Docker daemon socket (`unix:///var/run/docker.sock`) to enrich stats with image names, container names, and labels.
+- **Support for any container runtime** — the container abstraction is runtime-agnostic; Podman and containerd are supported alongside Docker.
+- **Kubernetes-ready** — can be deployed as a DaemonSet so every node exposes its container metrics automatically.
+- **Zero-dependency binary** — cAdvisor is a statically compiled Go binary. No interpreter, no shared libraries, no package manager required.
+- **Prometheus-native** — exposes a `/metrics` endpoint in the Prometheus exposition format, ready to be scraped without any additional exporter.
+- **Pluggable storage backends** — in addition to the built-in in-memory cache, cAdvisor can push data to InfluxDB, Elasticsearch, Redis, Kafka, statsd, BigQuery, or stdout.
+- **Application-level metrics** — containers can expose custom metrics via a Prometheus endpoint; cAdvisor will scrape and forward them alongside system stats.
+- **Web UI** — a built-in interface at `http://<host>:<port>/` shows live graphs for every running container with no external dashboard required.
+
+## Container abstraction model
+
+cAdvisor's container model is hierarchical, following cgroup nesting. The root cgroup represents the whole machine, and every container is a node in that tree. This means:
+
+- Stats can be rolled up from child containers to parent containers.
+- A single cAdvisor instance monitors the entire host — you do not need one agent per container.
+- Resource isolation parameters (CPU shares, memory limits) are tracked alongside actual usage.
+
+<Tip>
+  For advanced use cases such as limiting which containers are monitored, configuring perf events, or tuning housekeeping intervals, see the [runtime options](/configuration/runtime-options) reference.
+</Tip>

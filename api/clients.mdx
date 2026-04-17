@@ -1,0 +1,221 @@
+---
+title: "cAdvisor Go Client: Method Signatures and Examples"
+description: "Use the official cAdvisor Go client to query machine info, container stats, Docker containers, and events — with real method signatures and code examples."
+---
+
+cAdvisor ships an official Go client library that wraps the v1.3 REST API with typed method calls, handling JSON marshalling and HTTP communication for you. The client lives in the `client` package of the main cAdvisor repository and is importable as a standard Go module dependency. For other languages, community-maintained clients are also available.
+
+## Official Go client
+
+### Import and initialise
+
+```go
+import "github.com/google/cadvisor/client"
+
+c, err := client.NewClient("http://localhost:8080/")
+if err != nil {
+    log.Fatal(err)
+}
+```
+
+`NewClient` accepts the base URL of your cAdvisor instance (including the trailing slash) and returns a `*Client` configured against the v1.3 API. It uses `http.DefaultClient` internally; to inject a custom HTTP client (e.g. with timeouts or TLS config) use the unexported `newClient` constructor via a wrapper.
+
+### Machine information
+
+```go
+mInfo, err := c.MachineInfo()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Cores: %d, Memory: %d bytes\n", mInfo.NumCores, mInfo.MemoryCapacity)
+```
+
+**Signature:**
+```go
+func (c *Client) MachineInfo() (minfo *v1.MachineInfo, err error)
+```
+
+Returns a `*v1.MachineInfo` containing logical and physical core counts, CPU frequency, memory capacity, swap capacity, filesystem info, network devices, and NUMA topology.
+
+### Container information
+
+```go
+query := v1.DefaultContainerInfoRequest() // NumStats: 60
+cInfo, err := c.ContainerInfo("/docker/2c4dee605d22", &query)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Container: %s, Stats samples: %d\n", cInfo.Name, len(cInfo.Stats))
+```
+
+**Signature:**
+```go
+func (c *Client) ContainerInfo(name string, query *v1.ContainerInfoRequest) (cinfo *v1.ContainerInfo, err error)
+```
+
+`name` is an absolute lmctfy container path (e.g. `/docker/2c4dee605d22`). The `ContainerInfoRequest` lets you control how many stats samples to retrieve and over what time range:
+
+```go
+type ContainerInfoRequest struct {
+    NumStats int       // Max stats to return; -1 for all. Default: 60.
+    Start    time.Time // Start of time range (omit for beginning of time).
+    End      time.Time // End of time range (omit for now).
+}
+```
+
+### Subcontainers information
+
+```go
+query := v1.DefaultContainerInfoRequest()
+containers, err := c.SubcontainersInfo("/docker", &query)
+if err != nil {
+    log.Fatal(err)
+}
+for _, c := range containers {
+    fmt.Println(c.Name)
+}
+```
+
+**Signature:**
+```go
+func (c *Client) SubcontainersInfo(name string, query *v1.ContainerInfoRequest) ([]v1.ContainerInfo, error)
+```
+
+Recursively returns `ContainerInfo` for the named container and all of its descendants — equivalent to the `GET /api/v1.1/subcontainers/{name}` endpoint.
+
+### Docker container information
+
+<Tabs>
+  <Tab title="Single container">
+    ```go
+    query := v1.DefaultContainerInfoRequest()
+    cInfo, err := c.DockerContainer("my-nginx", &query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Printf("Image: %s\n", cInfo.Spec.Image)
+    ```
+
+    **Signature:**
+    ```go
+    func (c *Client) DockerContainer(name string, query *v1.ContainerInfoRequest) (cinfo v1.ContainerInfo, err error)
+    ```
+
+    `name` can be the Docker UUID or the short container name. Returns a single `v1.ContainerInfo` value (not a pointer).
+  </Tab>
+  <Tab title="All Docker containers">
+    ```go
+    query := v1.DefaultContainerInfoRequest()
+    containers, err := c.AllDockerContainers(&query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    for _, c := range containers {
+        fmt.Printf("%s: %s\n", c.Name, c.Spec.Image)
+    }
+    ```
+
+    **Signature:**
+    ```go
+    func (c *Client) AllDockerContainers(query *v1.ContainerInfoRequest) (cinfo []v1.ContainerInfo, err error)
+    ```
+
+    Returns `ContainerInfo` for every running Docker container on the host.
+  </Tab>
+</Tabs>
+
+### Events
+
+<Tabs>
+  <Tab title="Historical (one-shot)">
+    ```go
+    events, err := c.EventStaticInfo("/docker/2c4dee605d22")
+    if err != nil {
+        log.Fatal(err)
+    }
+    for _, e := range events {
+        fmt.Printf("%s: %s\n", e.Timestamp, e.EventType)
+    }
+    ```
+
+    **Signature:**
+    ```go
+    func (c *Client) EventStaticInfo(name string) (einfo []*v1.Event, err error)
+    ```
+
+    Returns all past events that match the request. The URL query parameters for filtering (e.g. `creation_events`, `oom_events`) must be appended to the URL manually when using this method; see the [v1 events reference](/api/v1) for the full parameter list.
+  </Tab>
+  <Tab title="Streaming">
+    ```go
+    eventCh := make(chan *v1.Event)
+
+    go func() {
+        if err := c.EventStreamingInfo("/", eventCh); err != nil {
+            log.Printf("stream error: %v", err)
+        }
+    }()
+
+    for event := range eventCh {
+        fmt.Printf("Event: %s on %s\n", event.EventType, event.ContainerName)
+    }
+    ```
+
+    **Signature:**
+    ```go
+    func (c *Client) EventStreamingInfo(name string, einfo chan *v1.Event) (err error)
+    ```
+
+    Streams events in real time into the provided channel. The call blocks until the connection is closed or an error occurs. Each decoded `*v1.Event` is sent to `einfo` as it arrives.
+  </Tab>
+</Tabs>
+
+## Complete example
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+
+    "github.com/google/cadvisor/client"
+    v1 "github.com/google/cadvisor/info/v1"
+)
+
+func main() {
+    c, err := client.NewClient("http://localhost:8080/")
+    if err != nil {
+        log.Fatalf("failed to create client: %v", err)
+    }
+
+    // Machine info
+    mInfo, err := c.MachineInfo()
+    if err != nil {
+        log.Fatalf("MachineInfo: %v", err)
+    }
+    fmt.Printf("Host has %d cores and %d bytes of memory\n",
+        mInfo.NumCores, mInfo.MemoryCapacity)
+
+    // All Docker containers
+    query := v1.DefaultContainerInfoRequest()
+    containers, err := c.AllDockerContainers(&query)
+    if err != nil {
+        log.Fatalf("AllDockerContainers: %v", err)
+    }
+    for _, ctr := range containers {
+        latest := ctr.Stats[len(ctr.Stats)-1]
+        fmt.Printf("%s  cpu_total=%d  mem_usage=%d\n",
+            ctr.Name,
+            latest.Cpu.Usage.Total,
+            latest.Memory.Usage)
+    }
+}
+```
+
+## Community clients
+
+The official client only covers Go. If you are working in another language, community-maintained clients exist for several ecosystems. cAdvisor's maintainers welcome additions — if you know of a client library in another language, open an issue or pull request on the [cAdvisor GitHub repository](https://github.com/google/cadvisor) to have it listed.
+
+<Info>
+All client libraries ultimately consume the same JSON API documented in the [v1](/api/v1) and [v2](/api/v2) reference pages. If no client exists for your language, you can query the endpoints directly with any HTTP library.
+</Info>

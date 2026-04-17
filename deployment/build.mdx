@@ -1,0 +1,154 @@
+---
+title: "Build cAdvisor from Source with Optional Feature Flags"
+description: "Compile cAdvisor from source on Linux, build the Docker image with deploy/build.sh, and enable optional features with libpfm4 and libipmctl build tags."
+---
+
+cAdvisor is written in Go and compiles to a single static binary with no runtime dependencies. You can build either the standalone binary or the Docker image from source. Building from source lets you enable optional features — such as hardware performance counter support via `libpfm4` and Intel Optane persistent memory support via `libipmctl` — that are not available in all pre-built images.
+
+<Warning>
+  cAdvisor only builds on Linux. It uses Linux-only kernel interfaces and APIs that are not available on macOS or Windows.
+</Warning>
+
+## Prerequisites
+
+cAdvisor requires Go to build. If you have not set up a Go development environment, follow the [official Go installation instructions](https://golang.org/doc/code.html). Make sure you have a current version — the version in some Linux distribution package repositories may be outdated.
+
+After installing Go, clone the cAdvisor repository:
+
+```bash
+git clone https://github.com/google/cadvisor.git
+cd cadvisor
+```
+
+## Building the standalone binary
+
+To build the cAdvisor binary from source, run from the repository root:
+
+```bash
+make build
+```
+
+To run the unit tests only:
+
+```bash
+make test
+```
+
+The compiled binary is placed in the repository root and can be run directly:
+
+```bash
+sudo ./cadvisor
+```
+
+cAdvisor will start in the foreground and serve its web UI at `http://localhost:8080/`.
+
+## Building the Docker image
+
+The `deploy/build.sh` script builds the cAdvisor binary and packages it into a Docker image in one step:
+
+```bash
+./deploy/build.sh
+```
+
+This runs `make build` to statically compile the cAdvisor binary and then builds the Docker image defined in `deploy/Dockerfile`. The resulting image is tagged as:
+
+```
+google/cadvisor:beta
+```
+
+<Info>
+  The resulting Docker image is minimal — it contains the cAdvisor binary and only the essential runtime libraries (Alpine-based). It does not include a shell or other tooling.
+</Info>
+
+## Dockerfile build stages
+
+The `deploy/Dockerfile` uses a two-stage build:
+
+1. **Build stage** (`golang:1.25-alpine3.22`): Installs build dependencies (including cmake, device-mapper, and ndctl), compiles `libpfm4`, and builds the cAdvisor binary with the `libpfm,netgo` build tags.
+2. **Runtime stage** (`alpine:3.22`): Copies the compiled binary and `libpfm` shared libraries from the build stage into a clean Alpine image.
+
+The Dockerfile also includes `entrypoint.sh` and a `healthcheck.sh` script that runs every 30 seconds.
+
+## Optional build tags
+
+cAdvisor supports build tags to enable optional features that link against external C libraries. These must be specified via the `GO_FLAGS` environment variable.
+
+<Tabs>
+  <Tab title="libpfm4 (perf support)">
+    `libpfm4` enables collection of hardware performance monitoring events (CPU cycles, cache misses, etc.) via the `perf_event_open` syscall.
+
+    **Requirements:**
+    - `libpfm4-dev` must be installed on the build system.
+    - `libpfm4` must be installed on all systems where cAdvisor runs.
+
+    Install `libpfm4` with your package manager:
+
+    <CodeGroup>
+
+    ```bash apt (Debian/Ubuntu)
+    apt-get install libpfm4 libpfm4-dev
+    ```
+
+    ```bash yum (RHEL/CentOS/Fedora)
+    yum install libpfm libpfm-devel
+    ```
+
+    </CodeGroup>
+
+    Build with perf support:
+
+    ```bash
+    GO_FLAGS="-tags=libpfm,netgo" make build
+    ```
+
+    To run the built binary with perf support, provide a perf events config file. An example config is available in the repository:
+
+    ```bash
+    sudo ./cadvisor -perf_events_config=perf/testing/perf-non-hardware.json
+    ```
+  </Tab>
+
+  <Tab title="libipmctl (NVM support)">
+    `libipmctl` enables gathering metrics about Intel Optane DC Persistent Memory (non-volatile memory / NVM). This feature is only supported on Intel x86_64 processors.
+
+    **Requirements:**
+    - `libipmctl-devel` must be installed on the build system.
+    - `libipmctl` must be installed on all systems where cAdvisor runs.
+
+    Follow the build instructions in the [ipmctl project README](https://github.com/intel/ipmctl#build) and use the most up-to-date released version. The feature was tested against version `02.00.00.3820`.
+
+    Build with libipmctl support:
+
+    ```bash
+    GO_FLAGS="-tags=libipmctl,netgo" make build
+    ```
+
+    <Note>
+      libipmctl is currently disabled in the official `deploy/Dockerfile` due to a [known build issue](https://github.com/google/cadvisor/issues/3482). Enabling it requires uncommenting the relevant sections in the Dockerfile and resolving any compatibility issues for your environment.
+    </Note>
+  </Tab>
+
+  <Tab title="Combined tags">
+    To build with both `libpfm4` and `libipmctl` support simultaneously (x86_64 only):
+
+    ```bash
+    GO_FLAGS="-tags=libpfm,libipmctl,netgo" make build
+    ```
+  </Tab>
+</Tabs>
+
+## Image tags and release channels
+
+Pre-built cAdvisor images are published to the GitHub Container Registry. Three release channels are available:
+
+| Tag | Description |
+|---|---|
+| `latest` | The latest stable release. |
+| `beta` | Pre-release version with newer features, less thoroughly tested. |
+| `canary` | Cutting-edge builds from the development branch. |
+
+Versioned releases (e.g., `v0.49.1`) are also available and correspond directly to GitHub releases. For production use, pin to a specific version tag rather than `latest`.
+
+<Tip>
+  For versions prior to v0.53.0, images were published to `gcr.io/cadvisor/cadvisor`. From v0.53.0 onwards, use `ghcr.io/google/cadvisor`.
+</Tip>

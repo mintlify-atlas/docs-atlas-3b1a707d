@@ -1,0 +1,109 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "cAdvisor",
+  "projectDescription": "A container monitoring daemon that collects, aggregates, and exports resource usage and performance statistics for running containers.",
+  "theme": "aspen",
+  "primaryColor": "#da6c44",
+  "lightColor": "#2dac74",
+  "darkColor": "#040404",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "running"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker",
+              "deployment/kubernetes",
+              "deployment/build"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/runtime-options",
+              "configuration/metrics",
+              "configuration/storage-drivers",
+              "configuration/perf-events"
+            ]
+          },
+          {
+            "group": "Monitoring & Integrations",
+            "pages": [
+              "monitoring/prometheus",
+              "monitoring/application-metrics",
+              "monitoring/web-ui",
+              "monitoring/storage-backends"
+            ]
+          },
+          {
+            "group": "Development",
+            "pages": [
+              "development/build",
+              "development/contributing"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "REST API",
+            "pages": [
+              "api/overview",
+              "api/v1",
+              "api/v2",
+              "api/clients"
+            ]
+          },
+          {
+            "group": "Prometheus Metrics",
+            "pages": [
+              "api/prometheus-container-metrics",
+              "api/prometheus-machine-metrics"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Per-container CPU, memory, filesystem, and network usage metrics",
+    "Prometheus metrics endpoint out of the box",
+    "Native Docker and containerd support",
+    "Kubernetes DaemonSet deployment with Kustomize",
+    "Multiple storage backend integrations (InfluxDB, Elasticsearch, Kafka, Redis, statsd)",
+    "Hardware performance counter collection via Linux perf events",
+    "Application-level metrics collection from containers",
+    "Real-time container event streaming via REST API",
+    "Web UI for live container visualization",
+    "Intel RDT/resctrl monitoring support"
+  ],
+  "publicApiSurface": [
+    "GET /api/v1.3/events/<container>",
+    "GET /api/v1.2/docker/<container>",
+    "GET /api/v1.1/subcontainers/<container>",
+    "GET /api/v1.0/containers/<container>",
+    "GET /api/v1.0/machine",
+    "GET /api/v2.0/version",
+    "GET /api/v2.0/machine",
+    "GET /api/v2.0/attributes",
+    "GET /api/v2.0/stats/<container>",
+    "GET /api/v2.0/summary/<container>",
+    "GET /api/v2.0/spec/<container>",
+    "GET /metrics (Prometheus endpoint)",
+    "client.NewClient(addr string) — Go client",
+    "client.MachineInfo() — Go client method",
+    "client.ContainerInfo(name, query) — Go client method"
+  ]
+}

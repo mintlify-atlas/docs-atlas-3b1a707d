@@ -1,0 +1,151 @@
+---
+title: "Collect App-Level Metrics from Containers in cAdvisor"
+description: "Configure cAdvisor to collect app metrics from containers via JSON config files and Docker labels, supporting regex parsing and Prometheus endpoints."
+---
+
+<Warning>
+Application metrics support is in Alpha. Interfaces are still subject to change.
+</Warning>
+
+In addition to resource usage metrics, cAdvisor can collect application-level metrics directly from running containers. A container may expose metrics via a status page, a structured format like Prometheus, or a custom API. cAdvisor provides a generic mechanism to collect and expose these metrics alongside the standard container stats — no changes to the host are required.
+
+## How it works
+
+Configuring application metrics requires two steps:
+
+<Steps>
+  <Step title="Create a metrics configuration file">
+    Write a JSON file that tells cAdvisor where to find the metrics and how to parse them. This file is stored inside the container image or added at runtime via a volume.
+  </Step>
+  <Step title="Pass the configuration via a Docker label">
+    Add a Docker label to the container that points to the configuration file path inside the container. cAdvisor reads the label at runtime and starts collecting metrics automatically.
+  </Step>
+</Steps>
+
+## Configuration file format
+
+The configuration file is a JSON object with the following fields:
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `endpoint` | Yes | URL to collect metrics from |
+| `metrics_config` | No | Array of metric definitions (omit for Prometheus endpoints) |
+
+Each entry in `metrics_config` supports:
+
+| Field | Description |
+|-------|-------------|
+| `name` | Metric name as it will appear in cAdvisor |
+| `metric_type` | `gauge` or `counter` |
+| `units` | Human-readable description of the unit |
+| `data_type` | `int` or `float` |
+| `polling_frequency` | How often to poll, in seconds |
+| `regex` | Regular expression with a capture group to extract the metric value |
+
+## Configuration examples
+
+<Tabs>
+  <Tab title="Nginx status page">
+    This configuration scrapes the nginx stub status page and extracts connection counts using regular expressions:
+
+    ```json nginx_config.json
+    {
+      "endpoint": "http://localhost:8000/nginx_status",
+      "metrics_config": [
+        {
+          "name": "activeConnections",
+          "metric_type": "gauge",
+          "units": "number of active connections",
+          "data_type": "int",
+          "polling_frequency": 10,
+          "regex": "Active connections: ([0-9]+)"
+        },
+        {
+          "name": "reading",
+          "metric_type": "gauge",
+          "units": "number of reading connections",
+          "data_type": "int",
+          "polling_frequency": 10,
+          "regex": "Reading: ([0-9]+) .*"
+        }
+      ]
+    }
+    ```
+  </Tab>
+  <Tab title="Prometheus endpoint (all metrics)">
+    For structured Prometheus endpoints, the configuration shrinks to just the endpoint URL. cAdvisor infers all metric definitions from the Prometheus format automatically:
+
+    ```json prometheus_all_config.json
+    {
+      "endpoint": "http://localhost:9100/metrics"
+    }
+    ```
+  </Tab>
+  <Tab title="Prometheus endpoint (selected metrics)">
+    To collect only specific metrics from a Prometheus endpoint, list the metric names in `metrics_config` as strings:
+
+    ```json prometheus_selected_config.json
+    {
+      "endpoint": "http://localhost:8000/metrics",
+      "metrics_config": [
+        "scheduler_binding_latency",
+        "scheduler_e2e_scheduling_latency",
+        "scheduling_algorithm_latency"
+      ]
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Passing the configuration to cAdvisor
+
+cAdvisor discovers application metric configurations through Docker container labels. Any label whose key begins with `io.cadvisor.metric` is treated as an application-metrics label. The label value is the path to the configuration file **inside the container**.
+
+Labels of the form `io.cadvisor.metric.prometheus-<name>` indicate that the endpoint uses the Prometheus exposition format.
+
+The configuration file should be bundled in the container image or mounted via a volume, keeping the metric configuration self-contained within the container.
+
+### Redis example
+
+```dockerfile Dockerfile
+FROM redis
+ADD redis_config.json /var/cadvisor/redis_config.json
+LABEL io.cadvisor.metric.redis="/var/cadvisor/redis_config.json"
+```
+
+cAdvisor reads the label at runtime, reaches into the container to load the configuration, and begins collecting and exposing application metrics.
+
+<Note>
+In Docker 1.8 and later, containers do not inherit labels from their images. You must specify the `io.cadvisor.metric.*` label at container runtime (via `docker run -l` or your compose file), not only in the Dockerfile.
+</Note>
+
+## API access
+
+Once configured, application metrics are accessible through the cAdvisor HTTP API.
+
+<CardGroup cols={2}>
+  <Card title="Application metrics endpoint" icon="chart-bar">
+    Fetch application-specific metrics for a named container:
+
+    ```
+    GET /api/v2.0/appmetrics/{containerName}
+    ```
+  </Card>
+  <Card title="Container spec endpoint" icon="file-text">
+    Discover which application metrics are being collected for a container:
+
+    ```
+    GET /api/v2.0/spec/{containerName}
+    ```
+  </Card>
+</CardGroup>
+
+Application metrics are also appended to the standard stats response:
+
+```
+GET /api/v2.0/stats/{containerName}
+```
+
+## UI display
+
+Application metrics appear on the container page in the cAdvisor web UI, after the standard resource metrics section.

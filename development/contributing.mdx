@@ -1,0 +1,173 @@
+---
+title: "How to Contribute Code, Docs, and Issues to cAdvisor"
+description: "Learn how to report issues, submit pull requests, follow code style requirements, and engage with the cAdvisor community before contributing."
+---
+
+cAdvisor is an open-source project maintained under the Google organization and governed as part of the Kubernetes ecosystem. Contributions are welcome in the form of bug reports, feature requests, documentation improvements, and code changes. This page covers everything you need to know before opening a pull request: legal requirements, workflow expectations, code quality standards, and how to reach the community.
+
+## Contributor License Agreement
+
+Before any pull request can be merged, you must sign a Contributor License Agreement (CLA). This is a one-time step.
+
+<Tabs>
+  <Tab title="Individual contributor">
+    If you are writing original source code as an individual and own the intellectual property, sign the [individual CLA](http://code.google.com/legal/individual-cla-v1.0.html).
+  </Tab>
+  <Tab title="Corporate contributor">
+    If you are contributing on behalf of a company, your employer must sign the [corporate CLA](http://code.google.com/legal/corporate-cla-v1.0.html).
+  </Tab>
+</Tabs>
+
+Follow the link for your CLA type, complete the signing instructions, and return it as directed. Pull requests cannot be merged until a signed CLA is on file.
+
+## Reporting issues
+
+Open a GitHub issue at [github.com/google/cadvisor/issues](https://github.com/google/cadvisor/issues) for:
+
+- Bug reports with steps to reproduce, expected behavior, and actual behavior
+- Feature requests with a clear description of the use case
+- Documentation improvements or corrections
+
+When filing a bug, include the cAdvisor version, the kernel version, the container runtime in use, and any relevant log output.
+
+## Pull request process
+
+<Steps>
+  <Step title="Fork and create a branch">
+    Fork the repository on GitHub and create a topic branch from `master`. Use a descriptive branch name that reflects the change (for example, `fix-memory-leak-cgroup-v2` or `add-nvm-metric`).
+  </Step>
+  <Step title="Make your changes">
+    Keep changes focused. A pull request should address a single concern. Unrelated fixes should be submitted as separate pull requests.
+  </Step>
+  <Step title="Run the full presubmit suite">
+    Before pushing, run the full set of checks locally:
+
+    ```bash
+    make all
+    ```
+
+    This runs linting (`make presubmit`), the build (`make build`), and unit tests (`make test`) in sequence. All checks must pass.
+  </Step>
+  <Step title="Run integration tests">
+    For changes that affect container metrics collection or runtime integrations, also run the Docker-based integration test suite:
+
+    ```bash
+    make docker-test-integration
+    ```
+  </Step>
+  <Step title="Open a pull request">
+    Push your branch and open a pull request against `master` on the upstream repository. The GitHub Actions workflow will run the test suite automatically. Address any review comments from maintainers.
+  </Step>
+</Steps>
+
+<Warning>
+  Pull requests with failing CI checks will not be merged. Ensure `make all` passes locally before opening a PR.
+</Warning>
+
+## Code style and linting
+
+cAdvisor uses [golangci-lint](https://golangci-lint.run/) version **2.6.2** for static analysis. The configuration is defined in `.golangci.yml` at the repository root.
+
+### Enabled linters
+
+The following linters are active:
+
+| Linter | Purpose |
+|---|---|
+| `govet` | Reports suspicious constructs (field alignment checks are disabled as too noisy) |
+| `errcheck` | Ensures error return values are handled; test files and common I/O close calls are excluded |
+| `staticcheck` | Comprehensive static analysis; several comment-format and naming checks are suppressed for the existing codebase |
+| `unused` | Detects unused code |
+| `ineffassign` | Detects assignments whose values are never used |
+
+### Formatters
+
+Code must be formatted with:
+
+- `gofmt` — standard Go formatter
+- `goimports` — superset of `gofmt` that also manages import grouping
+
+Run the formatter manually:
+
+```bash
+make format
+```
+
+This runs `goimports -w -local github.com/google/cadvisor .` across the entire repository.
+
+### Running the linter
+
+Install and run `golangci-lint` via the Makefile target. It will automatically download the correct version if the installed version is older than 2.6.2:
+
+```bash
+make lint
+```
+
+The lint target runs `golangci-lint run` against both the root module and the `cmd/` module.
+
+<Note>
+  `golangci-lint` must be available on your `$PATH` (i.e., in `$GOPATH/bin`). The Makefile installs it to `$(go env GOPATH)/bin` if it is missing or outdated.
+</Note>
+
+### Module hygiene
+
+Keep Go module files tidy. The presubmit check will fail if `go.mod` or `go.sum` are out of sync:
+
+```bash
+make tidy
+```
+
+Run this after adding or removing dependencies.
+
+### File boilerplate
+
+All new `.go` files must include the standard Apache 2.0 license header. The presubmit step (`./build/check_boilerplate.sh`) enforces this automatically.
+
+## Running the full test suite
+
+Before submitting a pull request, run the complete set of local checks:
+
+<Steps>
+  <Step title="Presubmit checks">
+    ```bash
+    make presubmit
+    ```
+
+    Runs `golangci-lint`, verifies `go mod tidy`, and checks license boilerplate.
+  </Step>
+  <Step title="Unit tests">
+    ```bash
+    make test
+    ```
+
+    Runs all unit tests with the race detector enabled. Integration tests are excluded.
+  </Step>
+  <Step title="Integration tests (if applicable)">
+    ```bash
+    make docker-test-integration
+    ```
+
+    Required for changes that touch metrics collection, runtime integrations, or cgroup handling.
+  </Step>
+</Steps>
+
+## Community
+
+<CardGroup cols={2}>
+  <Card title="Kubernetes Slack" icon="slack" href="https://kubernetes.slack.com/messages/sig-node">
+    Join the `#sig-node` channel on the Kubernetes Slack workspace. cAdvisor is maintained by SIG Node.
+  </Card>
+  <Card title="Kubernetes Discuss" icon="message-circle" href="https://discuss.kubernetes.io">
+    Post questions and longer-form discussions on the Kubernetes Discourse forum under the SIG Node category.
+  </Card>
+  <Card title="GitHub Issues" icon="circle-dot" href="https://github.com/google/cadvisor/issues">
+    Browse open issues, file bug reports, or propose new features.
+  </Card>
+  <Card title="GitHub Pull Requests" icon="git-pull-request" href="https://github.com/google/cadvisor/pulls">
+    Review open pull requests or submit your own contributions.
+  </Card>
+</CardGroup>
+
+<Info>
+  cAdvisor is part of the Kubernetes project. Contribution norms, community standards, and the Code of Conduct are governed by the [Kubernetes community guidelines](https://github.com/kubernetes/community).
+</Info>

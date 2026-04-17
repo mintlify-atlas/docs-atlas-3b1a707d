@@ -1,97 +1,87 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "cAdvisor: Open-Source Container Resource Monitoring"
+description: "cAdvisor is an open-source container monitoring daemon that collects, aggregates, and exports per-container CPU, memory, filesystem, and network metrics."
 ---
 
-## Setting up
+cAdvisor (Container Advisor) is a running daemon that gives container users an understanding of the resource usage and performance characteristics of their running containers. It natively supports Docker and most other container runtimes, exposing metrics through a REST API, a Prometheus endpoint, and a built-in web UI — with zero configuration needed to get started.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run cAdvisor in under two minutes with a single Docker command
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Deployment" icon="server" href="/deployment/docker">
+    Deploy on Docker, Kubernetes, or as a standalone binary
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Prometheus Metrics" icon="chart-line" href="/monitoring/prometheus">
+    Scrape container and hardware metrics directly into Prometheus
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="REST API Reference" icon="code" href="/api/overview">
+    Explore versioned endpoints for container stats, specs, and events
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What cAdvisor monitors
 
-Everything you need to create world-class documentation.
+cAdvisor collects and exports statistics for every container running on the host, including resource isolation parameters, historical usage, and network statistics. Data is available both per-container and machine-wide.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="CPU & Memory" icon="microchip">
+    Usage, limits, throttling, working set, and NUMA statistics
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Filesystem & Disk I/O" icon="hard-drive">
+    Reads, writes, inodes, limits, and weighted I/O time
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Network" icon="network-wired">
+    Bytes, packets, errors, and drops per network interface
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Container Events" icon="bell">
+    Creation, deletion, and OOM events via streaming API
   </Card>
-</Columns>
+  <Card title="Perf Events" icon="gauge-high">
+    Hardware performance counters via Linux perf subsystem
+  </Card>
+  <Card title="Application Metrics" icon="chart-bar">
+    Custom app-level metrics via container label configuration
+  </Card>
+</CardGroup>
 
-## Need inspiration?
+## Get started in minutes
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Run cAdvisor with Docker">
+    Pull and run the official image — no additional setup required:
+
+    ```bash
+    VERSION=0.55.1
+    sudo docker run \
+      --volume=/:/rootfs:ro \
+      --volume=/var/run:/var/run:ro \
+      --volume=/sys:/sys:ro \
+      --volume=/var/lib/docker/:/var/lib/docker:ro \
+      --volume=/dev/disk/:/dev/disk:ro \
+      --publish=8080:8080 \
+      --detach=true \
+      --name=cadvisor \
+      --privileged \
+      --device=/dev/kmsg \
+      ghcr.io/google/cadvisor:$VERSION
+    ```
+  </Step>
+  <Step title="Open the web UI">
+    Navigate to `http://localhost:8080/` to see live container metrics in the built-in web interface.
+  </Step>
+  <Step title="Scrape Prometheus metrics">
+    Add a Prometheus scrape job targeting `http://localhost:8080/metrics` to start collecting container metrics into your monitoring stack.
+  </Step>
+  <Step title="Query the REST API">
+    Use the versioned REST API to retrieve container stats programmatically:
+
+    ```bash
+    curl http://localhost:8080/api/v2.0/stats?type=docker&recursive=true
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  cAdvisor requires privileged access to read cgroup and procfs data. On CentOS, Fedora, or RHEL you may need additional volume mounts — see the [running guide](/running) for platform-specific instructions.
+</Note>

@@ -1,0 +1,136 @@
+---
+title: "cAdvisor Storage Backends: InfluxDB, Kafka, and More"
+description: "Configure cAdvisor storage drivers to push container metrics to external backends including InfluxDB, Elasticsearch, Kafka, statsd, and more."
+---
+
+cAdvisor always caches the most recent container statistics in memory so they are immediately available via its API and web UI. In addition, you can configure one or more storage drivers to continuously push that data to external backends for long-term retention and analysis. The driver is selected with the `-storage_driver` flag, and backend-specific connection parameters are supplied through additional flags.
+
+## Available backends
+
+| Backend | `-storage_driver` value | Description |
+|---------|------------------------|-------------|
+| BigQuery | `bigquery` | Google Cloud BigQuery |
+| Elasticsearch | `elasticsearch` | Elasticsearch cluster |
+| InfluxDB | `influxdb` | InfluxDB time-series database |
+| Kafka | `kafka` | Apache Kafka topic |
+| Redis | `redis` | Redis instance |
+| statsd | `statsd` | statsd-compatible server |
+| stdout | `stdout` | Standard output (useful for debugging) |
+
+## Common configuration flags
+
+The following flags apply to most storage drivers:
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-storage_driver` | — | Name of the storage driver to enable |
+| `-storage_driver_host` | `localhost:8086` | `ip:port` of the storage backend |
+| `-storage_driver_db` | `cadvisor` | Database name |
+| `-storage_driver_user` | `root` | Database username |
+| `-storage_driver_password` | `root` | Database password |
+| `-storage_driver_secure` | `false` | Use a secure (TLS) connection |
+| `-storage_driver_buffer_duration` | `60s` | Writes are buffered for this duration and committed as a single transaction |
+
+<Info>
+The `-storage_driver_buffer_duration` flag controls how frequently buffered stats are flushed to the backend. Increasing this value reduces write frequency at the cost of higher memory usage during the buffer window.
+</Info>
+
+## Backend setup
+
+<Tabs>
+  <Tab title="InfluxDB">
+    [InfluxDB](https://influxdb.com) is a time-series database well suited for container metrics. Start cAdvisor with the following flags:
+
+    ```bash
+    cadvisor \
+      -storage_driver=influxdb \
+      -storage_driver_host=localhost:8086 \
+      -storage_driver_db=cadvisor \
+      -storage_driver_user=root \
+      -storage_driver_password=root \
+      -storage_driver_secure=false \
+      -storage_driver_buffer_duration=60s
+    ```
+
+    To use a non-default InfluxDB retention policy, add:
+
+    ```bash
+    -storage_driver_influxdb_retention_policy=<policy_name>
+    ```
+
+    Leaving this flag empty (the default) uses the database's default retention policy.
+
+    A Docker Compose configuration for a cadvisor + InfluxDB + Grafana stack is available at [dalekurt/docker-monitoring](https://github.com/dalekurt/docker-monitoring/blob/master/docker-compose.yml).
+  </Tab>
+  <Tab title="Elasticsearch">
+    [Elasticsearch](https://www.elastic.co/) is a distributed search and analytics engine. Specify the host address and optional index settings:
+
+    ```bash
+    cadvisor \
+      -storage_driver=elasticsearch \
+      -storage_driver_es_host="http://elasticsearch:9200" \
+      -storage_driver_es_type="stats" \
+      -storage_driver_es_enable_sniffer=false
+    ```
+
+    | Flag | Default | Description |
+    |------|---------|-------------|
+    | `-storage_driver_es_host` | — | Elasticsearch host URL |
+    | `-storage_driver_es_type` | `stats` | Elasticsearch type name |
+    | `-storage_driver_es_enable_sniffer` | `false` | Enable cluster node auto-discovery (sniffing) |
+
+    For a full tutorial including Kibana dashboards, see [docker-elk-cadvisor-dashboards](https://github.com/gregbkr/docker-elk-cadvisor-dashboards).
+  </Tab>
+  <Tab title="Kafka">
+    [Apache Kafka](https://kafka.apache.org/) is a distributed event streaming platform. Configure the broker list and topic:
+
+    ```bash
+    cadvisor \
+      -storage_driver=kafka \
+      -storage_driver_kafka_broker_list=localhost:9092 \
+      -storage_driver_kafka_topic=stats
+    ```
+
+    If no broker is specified, cAdvisor defaults to `localhost:9092` with the topic `stats`.
+
+    **TLS client authentication** is supported from version 9.0 onwards:
+
+    ```bash
+    cadvisor \
+      -storage_driver=kafka \
+      -storage_driver_kafka_broker_list=localhost:9092 \
+      -storage_driver_kafka_topic=stats \
+      -storage_driver_kafka_ssl_ca=/path/to/ca.pem \
+      -storage_driver_kafka_ssl_cert=/path/to/client_cert.pem \
+      -storage_driver_kafka_ssl_key=/path/to/client_key.pem \
+      -storage_driver_kafka_ssl_verify=true
+    ```
+
+    | Flag | Default | Description |
+    |------|---------|-------------|
+    | `-storage_driver_kafka_broker_list` | `localhost:9092` | Comma-separated list of broker addresses |
+    | `-storage_driver_kafka_topic` | `stats` | Kafka topic to publish to |
+    | `-storage_driver_kafka_ssl_ca` | — | Path to CA certificate |
+    | `-storage_driver_kafka_ssl_cert` | — | Path to client certificate |
+    | `-storage_driver_kafka_ssl_key` | — | Path to client certificate key |
+    | `-storage_driver_kafka_ssl_verify` | `true` | Verify SSL certificate chain |
+  </Tab>
+  <Tab title="statsd">
+    [statsd](https://github.com/etsy/statsd) is a lightweight metrics aggregation daemon. Point cAdvisor at your statsd instance:
+
+    ```bash
+    cadvisor \
+      -storage_driver=statsd \
+      -storage_driver_host=localhost:8125
+    ```
+
+    The default statsd port is `8125`. The `-storage_driver_host` flag takes the `ip:port` of the statsd instance.
+  </Tab>
+  <Tab title="stdout">
+    The `stdout` driver writes stats to standard output. It requires no additional flags and is primarily useful for debugging or piping output to other tools:
+
+    ```bash
+    cadvisor -storage_driver=stdout
+    ```
+  </Tab>
+</Tabs>

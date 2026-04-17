@@ -1,0 +1,338 @@
+---
+title: "cAdvisor Runtime Flags: Complete Configuration Reference"
+description: "Complete reference for all cAdvisor runtime flags, organized by category: containers, CPU, housekeeping, HTTP, storage, metrics, perf events, and more."
+---
+
+cAdvisor exposes a large set of command-line flags that control every aspect of its runtime behavior—from which containers are monitored and how often stats are gathered, to where data is exported and how the HTTP server is configured. The flags below map directly to the categories used throughout the cAdvisor codebase.
+
+<AccordionGroup>
+
+  <Accordion title="Container labels">
+
+    Control whether container labels and environment variables are propagated to Prometheus metrics.
+
+    ```bash
+    # Do not convert container labels and environment variables into
+    # labels on Prometheus metrics for each container.
+    --store_container_labels=false
+
+    # Comma-separated list of container labels to be converted to labels on
+    # Prometheus metrics. store_container_labels must be set to false.
+    --whitelisted_container_labels=""
+    ```
+
+    <Note>
+      `--whitelisted_container_labels` has no effect unless `--store_container_labels=false` is also set.
+    </Note>
+
+  </Accordion>
+
+  <Accordion title="Container envs">
+
+    Collect specific environment variables from containers as metadata.
+
+    ```bash
+    # Comma-separated list of environment variable keys to collect for
+    # containers. Only supported for containerd and Docker runtimes.
+    --env_metadata_whitelist=""
+    ```
+
+  </Accordion>
+
+  <Accordion title="Limiting which containers are monitored">
+
+    Restrict the set of containers cAdvisor tracks.
+
+    ```bash
+    # Do not report raw cgroup metrics, except the root cgroup.
+    --docker_only=false
+
+    # Comma-separated list of cgroup path prefixes to collect even when
+    # --docker_only is specified.
+    --raw_cgroup_prefix_whitelist=""
+
+    # Disable collecting root cgroup stats.
+    --disable_root_cgroup_stats=false
+    ```
+
+  </Accordion>
+
+  <Accordion title="Container hints">
+
+    Container hints are a JSON file that passes extra metadata about containers to cAdvisor, allowing it to augment the stats it collects. Hints are currently used only by the raw container driver.
+
+    ```bash
+    # Location of the container hints file.
+    --container_hints="/etc/cadvisor/container_hints.json"
+    ```
+
+  </Accordion>
+
+  <Accordion title="CPU">
+
+    ```bash
+    # Whether to enable the CPU load reader.
+    --enable_load_reader=false
+
+    # Maximum number of CPUs that can be used simultaneously.
+    # Less than 1 means use all available cores.
+    --max_procs=0
+    ```
+
+  </Accordion>
+
+  <Accordion title="Debugging and logging">
+
+    cAdvisor-native debugging flags plus flags inherited from [glog](https://github.com/golang/glog).
+
+    ```bash
+    # When logging hits line file:N, emit a stack trace.
+    --log_backtrace_at=""
+
+    # Whether to log the usage of the cAdvisor container itself.
+    --log_cadvisor_usage=false
+
+    # Print cAdvisor version and exit.
+    --version=false
+
+    # Enable profiling via web interface at host:port/debug/pprof/
+    --profiling=false
+    ```
+
+    From glog:
+
+    ```bash
+    # If non-empty, write log files in this directory.
+    --log_dir=""
+
+    # Log to standard error instead of files.
+    --logtostderr=false
+
+    # Log to standard error as well as files.
+    --alsologtostderr=false
+
+    # Logs at or above this threshold go to stderr.
+    --stderrthreshold=0
+
+    # Log level for V logs.
+    --v=0
+
+    # Comma-separated list of pattern=N settings for file-filtered logging.
+    --vmodule=""
+    ```
+
+  </Accordion>
+
+  <Accordion title="Docker">
+
+    ```bash
+    # Docker endpoint.
+    --docker="unix:///var/run/docker.sock"
+
+    # DEPRECATED: Docker root directory (fallback only; read from docker info).
+    --docker_root="/var/lib/docker"
+
+    # Use TLS to connect to Docker.
+    --docker-tls=false
+
+    # Client certificate for TLS connection with Docker.
+    --docker-tls-cert="cert.pem"
+
+    # Private key for TLS connection with Docker.
+    --docker-tls-key="key.pem"
+
+    # Trusted CA for TLS connection with Docker.
+    --docker-tls-ca="ca.pem"
+    ```
+
+  </Accordion>
+
+  <Accordion title="Podman">
+
+    ```bash
+    # Podman socket endpoint.
+    --podman="unix:///var/run/podman/podman.sock"
+    ```
+
+  </Accordion>
+
+  <Accordion title="Housekeeping">
+
+    Housekeeping is the periodic work cAdvisor performs to discover new containers and gather stats. There are two housekeeping loops: a global loop (container discovery) and a per-container loop (stat collection).
+
+    ```bash
+    # Allow the housekeeping interval to vary dynamically based on
+    # container activity. Disable for predictable intervals at higher
+    # resource cost.
+    --allow_dynamic_housekeeping=true
+
+    # Interval between global housekeepings (container discovery).
+    --global_housekeeping_interval=1m0s
+
+    # Interval between per-container housekeepings (stat collection).
+    --housekeeping_interval=1s
+
+    # Upper bound on the per-container housekeeping interval.
+    --max_housekeeping_interval=1m0s
+    ```
+
+    <Tip>
+      Dynamic housekeeping reduces CPU usage by polling active containers more frequently than idle ones. Disable it with `--allow_dynamic_housekeeping=false` when you need deterministic collection intervals.
+    </Tip>
+
+  </Accordion>
+
+  <Accordion title="HTTP">
+
+    Control where and how cAdvisor listens for HTTP connections.
+
+    ```bash
+    # HTTP basic auth file for the web UI.
+    --http_auth_file=""
+
+    # HTTP basic auth realm.
+    --http_auth_realm="localhost"
+
+    # HTTP digest auth file for the web UI.
+    --http_digest_file=""
+
+    # HTTP digest auth realm.
+    --http_digest_realm="localhost"
+
+    # IP address to listen on. Defaults to all interfaces.
+    --listen_ip=""
+
+    # Port to listen on.
+    --port=8080
+
+    # Optional path prefix added to all resource URLs.
+    # Useful when running behind a reverse proxy.
+    --url_base_prefix=/
+    ```
+
+  </Accordion>
+
+  <Accordion title="Local storage duration">
+
+    cAdvisor keeps a short in-memory history of container stats. This flag controls how far back that history extends.
+
+    ```bash
+    # How long to store data in memory.
+    --storage_duration=2m0s
+    ```
+
+  </Accordion>
+
+  <Accordion title="Machine">
+
+    ```bash
+    # Comma-separated list of files to check for boot-id.
+    # The first existing file is used.
+    --boot_id_file="/proc/sys/kernel/random/boot_id"
+
+    # Comma-separated list of files to check for machine-id.
+    # The first existing file is used.
+    --machine_id_file="/etc/machine-id,/var/lib/dbus/machine-id"
+
+    # Interval between machine info updates.
+    --update_machine_info_interval=5m
+    ```
+
+  </Accordion>
+
+  <Accordion title="Metrics">
+
+    Fine-grained control over which metric groups are collected and how they are exposed. See [Metrics](/configuration/metrics) for the full list of option values and per-metric documentation.
+
+    ```bash
+    # Maximum number of application metrics to store per container.
+    --application_metrics_count_limit=100
+
+    # Certificate exposed to endpoints for certificate-based authentication.
+    --collector_cert=""
+
+    # Key for the collector's certificate.
+    --collector_key=""
+
+    # Comma-separated list of metrics to disable.
+    # Default disabled: advtcp,cpu_topology,cpuset,hugetlb,memory_numa,
+    #                   process,referenced_memory,resctrl,sched,tcp,udp
+    --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp
+
+    # Comma-separated list of metrics to enable.
+    # If set, overrides --disable_metrics entirely.
+    --enable_metrics=""
+
+    # HTTP endpoint on which Prometheus metrics are served.
+    --prometheus_endpoint="/metrics"
+
+    # Disable collecting root cgroup stats.
+    --disable_root_cgroup_stats=false
+    ```
+
+  </Accordion>
+
+  <Accordion title="Storage drivers">
+
+    Push collected data to an external backend in addition to the in-memory cache. See [Storage Drivers](/configuration/storage-drivers) for per-backend setup instructions.
+
+    ```bash
+    # Storage driver to use. Empty means no external storage.
+    # Options: bigquery, elasticsearch, influxdb, kafka, redis, statsd, stdout
+    --storage_driver=""
+
+    # Buffer writes for this duration before committing to the backend.
+    --storage_driver_buffer_duration=1m0s
+
+    # Database name.
+    --storage_driver_db="cadvisor"
+
+    # Database host:port.
+    --storage_driver_host="localhost:8086"
+
+    # Database password.
+    --storage_driver_password="root"
+
+    # Use a secure (TLS) connection to the database.
+    --storage_driver_secure=false
+
+    # Table name.
+    --storage_driver_table="stats"
+
+    # Database username.
+    --storage_driver_user="root"
+    ```
+
+  </Accordion>
+
+  <Accordion title="Perf events">
+
+    Enable Linux perf hardware counter collection. See [Perf Events](/configuration/perf-events) for the JSON configuration format and examples.
+
+    ```bash
+    # Path to a JSON file describing which perf events to measure.
+    # Empty value disables perf event collection.
+    --perf_events_config=""
+    ```
+
+    Per-CPU vs. aggregated output is controlled via the `percpu` option in `--disable_metrics` / `--enable_metrics`. See [Perf Events](/configuration/perf-events) for details.
+
+  </Accordion>
+
+  <Accordion title="Resctrl">
+
+    Intel RDT/Resctrl monitoring groups allow cAdvisor to track last-level cache occupancy and memory bandwidth. cAdvisor creates its own monitoring groups with a `cadvisor` prefix.
+
+    ```bash
+    # Interval for updating Resctrl monitoring groups.
+    # Zero disables updating.
+    --resctrl_interval=0
+    ```
+
+    <Warning>
+      Use `--docker_only` when enabling Resctrl monitoring to avoid race conditions, because the Resctrl filesystem is not hierarchical like cgroups.
+    </Warning>
+
+  </Accordion>
+
+</AccordionGroup>

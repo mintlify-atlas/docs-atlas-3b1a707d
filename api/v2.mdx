@@ -1,0 +1,290 @@
+---
+title: "cAdvisor v2.0 API: Stats, Summary, Spec, Attributes"
+description: "Reference for all cAdvisor v2.0 beta endpoints: version, machine, attributes, stats, summary, and spec — with query parameters and response shapes."
+---
+
+The v2.0 API is a beta release that introduces a richer data model alongside several new endpoints. It retains the same base URL pattern as v1 but returns restructured JSON objects with improved type fidelity. All v2.0 endpoints are read-only. Container identifiers support both lmctfy-style absolute names and Docker IDs, controlled by the `type` query parameter.
+
+<Warning>
+v2.0 is still a work in progress. Response shapes and endpoint behaviour may change before a stable release. For production use, prefer the [v1 API](/api/v1).
+</Warning>
+
+## Container identifier types
+
+Most v2.0 endpoints accept an `<identifier>` path segment that can be interpreted in two ways, controlled by the `type` query parameter.
+
+| `type` value | Identifier interpretation |
+|---|---|
+| `name` (default) | Absolute lmctfy container name |
+| `docker` | Docker container UUID or short name |
+
+### Name-type URL mapping
+
+When using `type=name` (the default), identifiers follow the lmctfy convention:
+
+| Container | URL |
+|-----------|-----|
+| `/` (whole machine) | `/api/v2.0/stats/` |
+| `/foo` | `/api/v2.0/stats/foo` |
+| `/docker/2c4dee605d22` | `/api/v2.0/stats/docker/2c4dee605d22` |
+
+### Docker-type URL mapping
+
+When using `type=docker`, the identifier is a Docker UUID or short name:
+
+| Docker container | URL |
+|------------------|-----|
+| All Docker containers | `/api/v2.0/stats?type=docker&recursive=true` |
+| `clever_colden` (by name) | `/api/v2.0/stats/clever_colden?type=docker` |
+| `2c4dee605d22` (by UUID) | `/api/v2.0/stats/2c4dee605d22?type=docker` |
+
+<Note>
+`recursive=true` is only meaningful when querying the Docker root — it returns stats for all Docker containers at once.
+</Note>
+
+---
+
+## GET /api/v2.0/version
+
+Returns the software version of the running cAdvisor instance.
+
+```bash
+curl http://localhost:8080/api/v2.0/version
+```
+
+**Example response:**
+
+```json
+"0.47.0"
+```
+
+---
+
+## GET /api/v2.0/machine
+
+Returns hardware information for the host. The response is the marshalled JSON of the `MachineInfo` struct (`info/v1/machine.go`) — the same struct used by the v1 machine endpoint.
+
+```bash
+curl http://localhost:8080/api/v2.0/machine
+```
+
+<ResponseField name="num_cores" type="integer">
+  Number of schedulable logical CPU cores.
+</ResponseField>
+
+<ResponseField name="num_physical_cores" type="integer">
+  Number of physical CPU cores.
+</ResponseField>
+
+<ResponseField name="cpu_frequency_khz" type="integer">
+  Maximum clock speed in kHz.
+</ResponseField>
+
+<ResponseField name="memory_capacity" type="integer">
+  Total memory in bytes.
+</ResponseField>
+
+<ResponseField name="filesystems" type="object[]">
+  Filesystem list with device, capacity (bytes), type, and inode counts.
+</ResponseField>
+
+<ResponseField name="network_devices" type="object[]">
+  Network interfaces with name, MAC address, MTU, and speed (Mbps).
+</ResponseField>
+
+<ResponseField name="topology" type="object[]">
+  NUMA topology: nodes, cores, threads, per-node memory, and caches.
+</ResponseField>
+
+---
+
+## GET /api/v2.0/attributes
+
+Returns a combined view of hardware **and** software attributes for the running host. The response is the marshalled JSON of the `Attributes` struct (`info/v2/machine.go`).
+
+Hardware information mirrors what is available through the `/machine` endpoint. Software information adds version details for cAdvisor itself, the Linux kernel, Docker, and the underlying operating system.
+
+```bash
+curl http://localhost:8080/api/v2.0/attributes
+```
+
+**Example response shape:**
+
+```json
+{
+  "num_cores": 8,
+  "memory_capacity": 17179869184,
+  "kernel_version": "5.15.0-91-generic",
+  "container_os_version": "Ubuntu 22.04.3 LTS",
+  "docker_version": "24.0.7",
+  "cadvisor_version": "0.47.0"
+}
+```
+
+---
+
+## GET /api/v2.0/stats/\{identifier\}
+
+Returns time-series resource usage statistics for one or more containers. The response is a JSON map from container name to a list of `ContainerStats` objects (`info/v2/container.go`).
+
+Each `ContainerStats` sample captures: CPU (aggregated nanoseconds and instantaneous nanocores/sec), memory, disk I/O, network, filesystem, processes, accelerators, perf stats, and custom metrics.
+
+```bash
+# Stats for a specific container by absolute name
+curl "http://localhost:8080/api/v2.0/stats/docker/2c4dee605d22"
+
+# Stats for a Docker container by short name
+curl "http://localhost:8080/api/v2.0/stats/my-nginx?type=docker"
+
+# Stats for all Docker containers
+curl "http://localhost:8080/api/v2.0/stats?type=docker&recursive=true"
+```
+
+#### Query parameters
+
+<ParamField query="type" type="string" default="name">
+  Identifier type. Use `name` for absolute lmctfy container paths, or `docker` for Docker UUIDs and short names.
+</ParamField>
+
+<ParamField query="recursive" type="boolean" default="false">
+  When `true`, also returns stats for all subcontainers. Only valid when querying a root or parent container.
+</ParamField>
+
+<ParamField query="count" type="integer" default="64">
+  Number of stat samples to return per container.
+</ParamField>
+
+**Example response shape:**
+
+```json
+{
+  "/docker/2c4dee605d22": [
+    {
+      "timestamp": "2024-01-15T10:31:00Z",
+      "cpu": {
+        "usage": {
+          "total": 1200000000,
+          "user": 800000000,
+          "system": 400000000,
+          "per_cpu_usage": [600000000, 600000000]
+        }
+      },
+      "cpu_inst": { "usage": { "total": 150000 } },
+      "memory": {
+        "usage": 12345678,
+        "working_set": 9876543,
+        "rss": 8000000
+      },
+      "network": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "rx_bytes": 1048576,
+            "tx_bytes": 524288
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+---
+
+## GET /api/v2.0/summary/\{identifier\}
+
+Returns an aggregated summary of resource usage rather than raw time-series samples. For each container, cAdvisor computes percentile statistics (mean, max, 90th percentile, 95th percentile) over the **last minute** and **last hour** of collected data. Currently limited to CPU and memory usage.
+
+The response is a JSON map from container name to a list of `DerivedStats` objects (`info/v2/container.go`).
+
+```bash
+# Summary for a specific container
+curl "http://localhost:8080/api/v2.0/summary/docker/2c4dee605d22"
+
+# Summary for all Docker containers
+curl "http://localhost:8080/api/v2.0/summary?type=docker&recursive=true"
+```
+
+#### Query parameters
+
+<ParamField query="type" type="string" default="name">
+  Identifier type: `name` (lmctfy absolute path) or `docker` (UUID or short name).
+</ParamField>
+
+<ParamField query="recursive" type="boolean" default="false">
+  When `true`, includes summaries for all subcontainers.
+</ParamField>
+
+**Example response shape:**
+
+```json
+{
+  "/docker/2c4dee605d22": [
+    {
+      "timestamp": "2024-01-15T10:31:00Z",
+      "latest_usage": {
+        "cpu": 150000,
+        "memory": 12345678
+      },
+      "minute_usage": {
+        "percent_complete": 100,
+        "cpu": { "present": true, "mean": 140000, "max": 200000, "ninety": 180000 },
+        "memory": { "present": true, "mean": 12000000, "max": 13000000, "ninety": 12800000 }
+      },
+      "hour_usage": {
+        "percent_complete": 75,
+        "cpu": { "present": true, "mean": 130000, "max": 250000, "ninety": 190000 },
+        "memory": { "present": true, "mean": 11000000, "max": 14000000, "ninety": 13000000 }
+      }
+    }
+  ]
+}
+```
+
+---
+
+## GET /api/v2.0/spec/\{identifier\}
+
+Returns the resource isolation specification for one or more containers, without any runtime statistics. The response is a JSON map from container name to a list of `ContainerSpec` objects (`info/v2/container.go`).
+
+```bash
+# Spec for a container by absolute name
+curl "http://localhost:8080/api/v2.0/spec/docker/2c4dee605d22"
+
+# Spec for a Docker container by name
+curl "http://localhost:8080/api/v2.0/spec/my-nginx?type=docker"
+```
+
+#### Query parameters
+
+<ParamField query="type" type="string" default="name">
+  Identifier type: `name` (lmctfy absolute path) or `docker` (UUID or short name).
+</ParamField>
+
+<ParamField query="recursive" type="boolean" default="false">
+  When `true`, includes specs for all subcontainers.
+</ParamField>
+
+**Example response shape:**
+
+```json
+{
+  "/docker/2c4dee605d22": [
+    {
+      "creation_time": "2024-01-15T10:30:00Z",
+      "start_time": "2024-01-15T10:30:01Z",
+      "aliases": ["my-nginx"],
+      "namespace": "docker",
+      "labels": { "app": "web" },
+      "has_cpu": true,
+      "cpu": { "limit": 1024, "max_limit": 0 },
+      "has_memory": true,
+      "memory": { "limit": 536870912 },
+      "has_network": true,
+      "has_filesystem": false,
+      "has_diskio": false,
+      "image": "nginx:latest"
+    }
+  ]
+}
+```

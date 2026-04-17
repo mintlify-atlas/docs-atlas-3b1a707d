@@ -1,0 +1,312 @@
+---
+title: "Configure Hardware Perf Event Collection in cAdvisor"
+description: "Set up Linux perf hardware counter collection in cAdvisor using --perf_events_config with JSON examples for named events, custom events, and uncore PMUs."
+---
+
+cAdvisor can collect Linux hardware performance counters—such as retired instructions and cache misses—from running containers by interfacing with the kernel perf subsystem. This is controlled through the `--perf_events_config` flag, which points to a JSON file that describes exactly which events to measure and how to group them. The collected counters are exposed as Prometheus metrics.
+
+<Note>
+  Perf event collection requires cAdvisor to be built with the `libpfm` build flag. The resulting metrics (`container_perf_events_total`, `container_perf_events_scaling_ratio`, etc.) only appear when the binary includes this support.
+</Note>
+
+## Enabling perf event collection
+
+```bash
+--perf_events_config=/etc/cadvisor/perf.json
+```
+
+An empty value (the default) disables perf event collection entirely. The flag accepts an absolute path to a JSON configuration file.
+
+## Per-CPU vs. aggregated output
+
+Core perf event counters can be exposed either per CPU or aggregated across all CPUs for a container. This is controlled via the `percpu` metric group:
+
+```bash
+# Expose per-CPU counters (default — percpu is enabled)
+cadvisor --perf_events_config=/etc/cadvisor/perf.json
+
+# Aggregate across all CPUs
+cadvisor --perf_events_config=/etc/cadvisor/perf.json --disable_metrics=percpu
+```
+
+<Info>
+  Aggregated mode produces far fewer time series and is recommended for machines with many cores when per-CPU breakdown is not required. In aggregated mode, `container_perf_metric_scaling_ratio` reports the **lowest** scaling ratio across all CPUs, showing the worst-case measurement precision.
+</Info>
+
+<Warning>
+  Exposing per-CPU perf counters on a system with many events and many CPUs can exhaust the open-file-descriptor limit. If you see "too many opened files" errors, raise the limit with `ulimit -n <value>`.
+</Warning>
+
+## Key concepts
+
+<AccordionGroup>
+
+  <Accordion title="Multiplexing">
+    Modern CPUs provide a limited number of hardware counters per hyper-thread (for example, 4 on 2nd-generation Intel Xeon Scalable processors). When the number of configured events exceeds the available counters, the Linux kernel time-multiplexes them. cAdvisor automatically scales the reported counter values using the enabled/running time ratio provided by the kernel.
+  </Accordion>
+
+  <Accordion title="Grouping">
+    When events are used together to compute a derived metric (such as instructions per cycle), they should be measured in the same time window. Grouping guarantees that all events in a group are counted simultaneously. The number of events in a group cannot exceed the number of available hardware counters.
+  </Accordion>
+
+  <Accordion title="Uncore events">
+    Uncore events are counted by Performance Monitoring Units (PMUs) that are outside the CPU core, such as Integrated Memory Controllers (IMC). They are accessed via a different kernel interface and are exposed as separate Prometheus metrics (`container_perf_uncore_events_total`). Uncore metrics are only available for the root cgroup (`id="/"`).
+  </Accordion>
+
+  <Accordion title="PMU (Performance Monitoring Unit)">
+    A hardware block responsible for counting performance events. Each PMU has a numeric type identifier. The kernel exposes available PMUs under `/sys/bus/event_source/devices/`.
+  </Accordion>
+
+</AccordionGroup>
+
+## JSON configuration format
+
+The configuration file has two top-level sections: `core` for events measured per CPU core, and `uncore` for PMU events outside the core. Each section accepts `events` (named events) and `custom_events` (events specified by raw type and config values).
+
+```json
+{
+  "core": {
+    "events": [ ... ],
+    "custom_events": [ ... ]
+  },
+  "uncore": {
+    "events": [ ... ],
+    "custom_events": [ ... ]
+  }
+}
+```
+
+## Named events
+
+Named events are strings that match entries in the output of `perf list` or the libpfm4 event database. This is the most common way to configure events.
+
+```json
+{
+  "core": {
+    "events": [
+      "instructions",
+      "instruction_retired"
+    ]
+  },
+  "uncore": {
+    "events": [
+      "uncore_imc/unc_m_cas_count:rd",
+      "uncore_imc/unc_m_cas_count:wr"
+    ]
+  }
+}
+```
+
+The `pmu.py` script from libpfm4 lists all named events available on your platform:
+
+```bash
+python pmu.py
+```
+
+Example output:
+
+```
+INSTRUCTIONS 1
+         u 0
+         k 1
+         period 3
+         freq 4
+         precise 5
+         excl 6
+         mg 7
+         mh 8
+         cpu 9
+         pinned 10
+INSTRUCTION_RETIRED 192
+         e 2
+         i 3
+         c 4
+         t 5
+         intx 7
+         intxcp 8
+         ...
+UNC_M_CAS_COUNT 4
+         RD 3
+         WR 12
+         ...
+```
+
+## Custom events
+
+Custom events let you specify any perf event by its raw `type` and `config` values—useful for events that have no human-readable name or are not in libpfm4.
+
+### Getting type and config values from perf tools
+
+<Steps>
+  <Step title="Find the event in perf list">
+    ```bash
+    perf list
+    ```
+    Identify the event name you want to measure.
+  </Step>
+  <Step title="Run perf stat with verbose output">
+    ```bash
+    perf stat -I 5000 -vvv -e EVENT_NAME
+    ```
+  </Step>
+  <Step title="Copy type and config from the output">
+    Look for the `perf_event_attr` block in the output:
+
+    ```
+    ------------------------------------------------------------
+    perf_event_attr:
+      type                             18
+      size                             112
+      config                           0x304
+      sample_type                      IDENTIFIER
+      read_format                      TOTAL_TIME_ENABLED|TOTAL_TIME_RUNNING
+      disabled                         1
+      inherit                          1
+      exclude_guest                    1
+    ------------------------------------------------------------
+    ```
+
+    Copy the `type` and `config` values into your configuration file.
+  </Step>
+  <Step title="Write the configuration file">
+    ```json
+    {
+      "core": {
+        "events": [
+          "event_name"
+        ],
+        "custom_events": [
+          {
+            "type": 18,
+            "config": ["0x304"],
+            "name": "event_name"
+          }
+        ]
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+<Info>
+  Config values can also be found in the [Intel 64 and IA-32 Architectures Performance Monitoring Events](https://software.intel.com/content/www/us/en/develop/download/intel-64-and-ia32-architectures-performance-monitoring-events.html) reference.
+</Info>
+
+## Grouping events
+
+Wrap events in a nested array to measure them as a group. All events in a group are counted in the same time window, ensuring consistent derived-metric calculations.
+
+```json
+{
+  "core": {
+    "events": [
+      ["instructions", "instruction_retired"]
+    ]
+  },
+  "uncore": {
+    "events": [
+      ["uncore_imc_0/unc_m_cas_count:rd", "uncore_imc_0/unc_m_cas_count:wr"],
+      ["uncore_imc_1/unc_m_cas_count:rd", "uncore_imc_1/unc_m_cas_count:wr"]
+    ]
+  }
+}
+```
+
+<Warning>
+  A group cannot contain more events than the number of hardware counters available per hyper-thread. Exceeding this limit will cause measurement errors.
+</Warning>
+
+## Uncore events
+
+Uncore event names use the format `PMU_PREFIX/event_name`. The prefix determines which physical PMU(s) count the event:
+
+| Name format | Behavior |
+|---|---|
+| `uncore_imc/cas_count_read` | Counted by **all** IMC PMUs (prefix match) |
+| `uncore_imc_0/cas_count_write` | Counted by `uncore_imc_0` only (exact match) |
+| Custom event without `type` | PMU selected by prefix from custom_events entry |
+| Custom event with `type` | PMU selected by numeric type from custom_events entry |
+
+```json
+{
+  "uncore": {
+    "events": [
+      "uncore_imc/cas_count_read",
+      "uncore_imc_0/cas_count_write",
+      "cas_count_all"
+    ],
+    "custom_events": [
+      {
+        "config": ["0x304"],
+        "name": "uncore_imc_0/cas_count_write"
+      },
+      {
+        "type": 19,
+        "config": ["0x304"],
+        "name": "cas_count_all"
+      }
+    ]
+  }
+}
+```
+
+- `uncore_imc/cas_count_read`: no entry in `custom_events`, so config comes from libpfm4; counted on **all** IMC PMUs.
+- `uncore_imc_0/cas_count_write`: entry in `custom_events` without `type`, so counted on `uncore_imc_0` with the given config.
+- `cas_count_all`: entry in `custom_events` with `type: 19`, so counted on the PMU with type 19.
+
+## Complete example configuration
+
+The following configuration combines named events, a custom event, and an uncore event:
+
+```json
+{
+  "core": {
+    "events": [
+      "instructions",
+      "instructions_retired"
+    ],
+    "custom_events": [
+      {
+        "type": 4,
+        "config": ["0x5300c0"],
+        "name": "instructions_retired"
+      }
+    ]
+  },
+  "uncore": {
+    "events": [
+      "uncore_imc/cas_count_read"
+    ],
+    "custom_events": [
+      {
+        "config": ["0xc04"],
+        "name": "uncore_imc/cas_count_read"
+      }
+    ]
+  }
+}
+```
+
+In this configuration:
+
+- `instructions` is a named event, measured ungrouped using the standard `perf list` name.
+- `instructions_retired` is also measured ungrouped but specified via a raw type/config pair, which allows measuring events that have no name in `perf list`.
+- `uncore_imc/cas_count_read` is an uncore event measured on all Integrated Memory Controller PMUs (the `type` field is omitted in `custom_events`, so cAdvisor selects all PMUs matching the `uncore_imc` prefix).
+
+## Prometheus metrics produced
+
+| Metric | Type | Description |
+|---|---|---|
+| `container_perf_events_total` | Counter | Scaled count of a core perf event; labeled by `event` and `cpu` |
+| `container_perf_events_scaling_ratio` | Gauge | Scaling ratio for a core perf event counter; indicates measurement precision |
+| `container_perf_uncore_events_total` | Counter | Scaled count of an uncore perf event; labeled by `event`, `pmu`, and `socket` |
+| `container_perf_uncore_events_scaling_ratio` | Gauge | Scaling ratio for an uncore event; root cgroup only |
+
+## Further reading
+
+- [perf Examples](http://www.brendangregg.com/perf.html) — Brendan Gregg's perf cookbook
+- [Kernel Perf Wiki](https://perf.wiki.kernel.org/index.php/Main_Page)
+- `man perf_event_open`
+- [perf subsystem source](https://github.com/torvalds/linux/tree/v5.6/kernel/events) in the Linux kernel
+- [Uncore Performance Monitoring Reference Manuals](https://software.intel.com/content/www/us/en/develop/articles/intel-sdm.html#uncore)
+- [libpfm4 documentation](http://perfmon2.sourceforge.net/docs_v4.html)

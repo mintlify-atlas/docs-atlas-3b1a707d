@@ -1,0 +1,64 @@
+---
+title: "cAdvisor REST API: Versions, Auth, and URL Structure"
+description: "Learn how the cAdvisor versioned REST API works, what versions are available, how endpoints are structured, and how authentication is handled."
+---
+
+cAdvisor exposes container and machine metrics through a versioned, read-only REST API. Every endpoint follows the same URL pattern — `http://<hostname>:<port>/api/<version>/<request>` — making it straightforward to query raw and processed stats from any HTTP client. The current stable release is **v1.3**; a beta **v2.0** API is also available with an expanded set of endpoints and a richer data model.
+
+## URL structure
+
+All API requests follow this pattern:
+
+```
+http://<hostname>:<port>/api/<version>/<request>
+```
+
+For example, to query machine information from a locally running cAdvisor instance on port 8080:
+
+```bash
+curl http://localhost:8080/api/v1.3/machine
+```
+
+## Available versions
+
+| Version | Status | Notes |
+|---------|--------|-------|
+| `v1.0`  | Stable | Container info, machine info |
+| `v1.1`  | Stable | Adds subcontainer listing |
+| `v1.2`  | Stable | Adds Docker container info |
+| `v1.3`  | Stable (current) | Adds events endpoint |
+| `v2.0`  | Beta | New data model, attributes, stats summary |
+
+<Info>
+All API endpoints are **read-only**. cAdvisor does not expose any mutating operations through its REST API.
+</Info>
+
+## Checking the API version
+
+You can discover which API version a running cAdvisor instance supports by querying the v2.0 version endpoint:
+
+```bash
+curl http://localhost:8080/api/v2.0/version
+```
+
+## Authentication
+
+cAdvisor does **not** enable authentication on the API by default. The REST API and the cAdvisor web UI run on the same port, but they do **not** share an authentication layer — securing the UI does not automatically protect the API. If you need to restrict access, place cAdvisor behind a reverse proxy or use network-level controls.
+
+<Warning>
+By default, any client that can reach the cAdvisor port can query all available metrics. Restrict network access accordingly in production environments.
+</Warning>
+
+## Explore the API
+
+<CardGroup cols={2}>
+  <Card title="API v1" href="/api/v1">
+    Stable endpoints covering container info, machine info, subcontainers, Docker containers, and events (v1.0–v1.3).
+  </Card>
+  <Card title="API v2" href="/api/v2">
+    Beta v2.0 endpoints with attributes, stats, summary, and spec — featuring a richer response model.
+  </Card>
+  <Card title="API Clients" href="/api/clients">
+    Use the official Go client library or community clients in other languages to query cAdvisor programmatically.
+  </Card>
+</CardGroup>
